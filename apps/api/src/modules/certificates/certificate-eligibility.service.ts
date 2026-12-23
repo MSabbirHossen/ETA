@@ -252,12 +252,13 @@ export class CertificateEligibilityService {
         });
       }
     } catch {
-      // In case attendance lookup is not applicable, treat as satisfied
+      // An unknown attendance record must not pass as a satisfied one
       factors.push({
         factor: 'ATTENDANCE',
-        satisfied: true,
-        details: 'Attendance criteria waived or verified',
+        satisfied: false,
+        details: 'Attendance could not be checked',
       });
+      reasons.push('Attendance could not be checked. Try again.');
     }
 
     // 5. Existing Active Certificate Check

@@ -44,9 +44,9 @@ const credentialSnapshotSchema = new Schema<ICredentialSnapshot>(
     courseCode: { type: String },
     programTitle: { type: String },
     batchCode: { type: String },
-    finalPercentage: { type: Number, required: true },
+    finalPercentage: { type: Number },
     letterGrade: { type: String, required: true },
-    gpa: { type: Number, required: true },
+    gpa: { type: Number },
     completionDate: { type: String, required: true },
     issuerOrganization: { type: String, default: 'Exploratory Training Academy' },
     instructorNames: { type: [String], default: [] },
@@ -55,13 +55,10 @@ const credentialSnapshotSchema = new Schema<ICredentialSnapshot>(
       type: [
         {
           name: { type: String, required: true },
-          title: { type: String, required: true },
+          title: { type: String, default: '' },
         },
       ],
-      default: [
-        { name: 'Academic Director', title: 'Director of Academic Affairs' },
-        { name: 'Lead Instructor', title: 'Faculty Lead' },
-      ],
+      default: [],
     },
   },
   { _id: false }

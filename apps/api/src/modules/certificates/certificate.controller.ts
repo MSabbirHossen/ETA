@@ -1,11 +1,11 @@
 import type { Request, Response, NextFunction } from 'express';
-import { UserRole } from '@eta/types';
+import { CertificateStatus, UserRole } from '@eta/types';
 import { CertificateService } from './certificate.service.js';
 import { CertificateEligibilityService } from './certificate-eligibility.service.js';
 import { CertificateGeneratorService } from './certificate-generator.service.js';
-import { CertificateModel } from './certificate.model.js';
+import { CertificateModel, toCertificateDTO } from './certificate.model.js';
 import { sendSuccess, sendCreated } from '../../common/response.js';
-import { UnauthorizedError } from '../../common/errors.js';
+import { NotFoundError, UnauthorizedError } from '../../common/errors.js';
 import {
   issueCertificateSchema,
   bulkIssueCertificatesSchema,
@@ -100,14 +100,13 @@ export class CertificateController {
         actor.activeRole || UserRole.STUDENT
       );
 
-      const pdfBuffer = CertificateGeneratorService.generatePDFBuffer(cert);
-
-      res.setHeader('Content-Type', 'application/pdf');
+      const file = CertificateGeneratorService.generate(cert);
+      res.setHeader('Content-Type', file.contentType);
       res.setHeader(
         'Content-Disposition',
-        `attachment; filename="ETA-Certificate-${cert.certificateNumber}.pdf"`
+        `attachment; filename="ETA-Certificate-${cert.certificateNumber}.${file.extension}"`
       );
-      res.send(pdfBuffer);
+      res.send(file.body);
     } catch (err) {
       next(err);
     }
@@ -121,19 +120,18 @@ export class CertificateController {
     try {
       const rawCode = String(req.params.verificationCode || '');
       const cleanCode = rawCode.replace(/\.pdf$/, '');
-      const cert = await CertificateService.verifyCertificate(cleanCode);
+      const cert = await CertificateModel.findOne({ verificationCode: cleanCode }).lean();
+      if (!cert || cert.status !== CertificateStatus.ISSUED) {
+        throw new NotFoundError('Certificate');
+      }
 
-      // Retrieve full certificate document to render artifact
-      const fullCert = await CertificateModel.findOne({ verificationCode: cert.verificationCode }).lean();
-
-      const pdfBuffer = CertificateGeneratorService.generatePDFBuffer((fullCert || cert) as any);
-
-      res.setHeader('Content-Type', 'application/pdf');
+      const file = CertificateGeneratorService.generate(toCertificateDTO(cert));
+      res.setHeader('Content-Type', file.contentType);
       res.setHeader(
         'Content-Disposition',
-        `inline; filename="ETA-Certificate-${cert.certificateNumber}.pdf"`
+        `inline; filename="ETA-Certificate-${cert.certificateNumber}.${file.extension}"`
       );
-      res.send(pdfBuffer);
+      res.send(file.body);
     } catch (err) {
       next(err);
     }
