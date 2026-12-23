@@ -2,7 +2,7 @@ import type { Request, Response, NextFunction } from 'express';
 import { UserRole } from '@eta/types';
 import { FinanceService } from './finance.service.js';
 import { sendSuccess, sendCreated } from '../../common/response.js';
-import { UnauthorizedError } from '../../common/errors.js';
+import { BadRequestError, UnauthorizedError } from '../../common/errors.js';
 import {
   createFeeStructureSchema,
   updateFeeStructureSchema,
@@ -158,7 +158,8 @@ export class FinanceController {
   static async listInvoices(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const query = invoiceQuerySchema.parse(req.query);
-      const result = await FinanceService.listInvoices(query);
+      const actor = req.user as any;
+      const result = await FinanceService.listInvoices(query, actor?._id?.toString(), actor?.activeRole);
       sendSuccess(res, result.invoices, 'Invoices retrieved successfully', {
         page: result.page,
         limit: result.limit,
@@ -174,7 +175,8 @@ export class FinanceController {
     try {
       if (!req.user) throw new UnauthorizedError();
       const id = String(req.params.id);
-      const reason = String(req.body.reason || 'Administrative tuition waiver');
+      const reason = String(req.body?.reason ?? '').trim();
+      if (!reason) throw new BadRequestError('A reason is required to waive an invoice');
       const invoice = await FinanceService.waiveInvoice(id, reason, req.user as any);
       sendSuccess(res, invoice, 'Invoice waived successfully');
     } catch (err) {
@@ -223,7 +225,8 @@ export class FinanceController {
       const query = paymentQuerySchema.parse(req.query);
       query.studentId = studentId;
 
-      const result = await FinanceService.listPayments(query);
+      const actor = req.user as any;
+      const result = await FinanceService.listPayments(query, actor?._id?.toString(), actor?.activeRole);
       sendSuccess(res, result.payments, 'Student payments retrieved successfully', {
         page: result.page,
         limit: result.limit,
@@ -238,7 +241,8 @@ export class FinanceController {
   static async getPaymentById(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const id = String(req.params.id);
-      const payment = await FinanceService.getPaymentById(id);
+      const actor = req.user as any;
+      const payment = await FinanceService.getPaymentById(id, actor?._id?.toString(), actor?.activeRole);
       sendSuccess(res, payment, 'Payment retrieved successfully');
     } catch (err) {
       next(err);
@@ -248,7 +252,8 @@ export class FinanceController {
   static async listPayments(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const query = paymentQuerySchema.parse(req.query);
-      const result = await FinanceService.listPayments(query);
+      const actor = req.user as any;
+      const result = await FinanceService.listPayments(query, actor?._id?.toString(), actor?.activeRole);
       sendSuccess(res, result.payments, 'Payments retrieved successfully', {
         page: result.page,
         limit: result.limit,
