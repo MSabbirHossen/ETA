@@ -18,7 +18,6 @@ import { Course } from '../academic/course.model.js';
 import { Batch } from '../academic/batch.model.js';
 import { Subject } from '../academic/subject.model.js';
 import { Module } from '../academic/module.model.js';
-import { Enrollment } from '../academic/enrollment.model.js';
 import { User } from '../users/user.model.js';
 import { NotificationDispatcher } from '../communication/notification-dispatcher.js';
 import { RAGIngestionService } from '../ai/rag/rag-ingestion.service.js';
@@ -30,7 +29,6 @@ import {
   MaterialStatus,
   MaterialVisibility,
   ClassStatus,
-  EnrollmentStatus,
   type ILesson,
   type ILearningMaterial,
   type IClassSession,
@@ -49,6 +47,7 @@ import {
   ConflictError,
   ForbiddenError,
 } from '../../common/errors.js';
+import { resolveAcademicAccess, scopedIdFilter } from '../../common/academic-access.js';
 
 
 export class LearningService {
@@ -91,20 +90,55 @@ export class LearningService {
     }
   }
 
-  // ----------------------------------------------------
-  // Helper: Verify Student Active Enrollment in Course / Batch
-  // ----------------------------------------------------
-  private static async verifyStudentEnrollment(studentId: string, courseId: string): Promise<boolean> {
-    if (!mongoose.Types.ObjectId.isValid(studentId) || !mongoose.Types.ObjectId.isValid(courseId)) {
-      return false;
-    }
-    const enrollment = await Enrollment.findOne({
-      studentId: new mongoose.Types.ObjectId(studentId),
-      courseId: new mongoose.Types.ObjectId(courseId),
-      status: EnrollmentStatus.ACTIVE,
-    }).lean();
+  /**
+   * Limits lesson and material lists to what this person may open.
+   *
+   * Learners and guardians get published content that is public or belongs to a
+   * course they are enrolled in. Teachers also get drafts, but only for their courses.
+   */
+  private static async readableContentFilter(
+    user?: IUser,
+    activeRole?: UserRole,
+  ): Promise<Record<string, any>> {
+    if (activeRole === UserRole.ADMIN || activeRole === UserRole.SUPER_ADMIN) return {};
 
-    return !!enrollment;
+    const published = { status: LessonStatus.PUBLISHED };
+    const access = await resolveAcademicAccess(user?._id?.toString(), activeRole);
+    if (access.unrestricted) return published;
+
+    const ownCourses = { courseId: scopedIdFilter(undefined, access.courseIds) };
+    const publicContent = { ...published, visibility: LessonVisibility.PUBLIC };
+    if (activeRole === UserRole.TEACHER) return { $or: [ownCourses, publicContent] };
+    return {
+      $or: [
+        publicContent,
+        { ...published, visibility: LessonVisibility.ENROLLMENT_ONLY, ...ownCourses },
+      ],
+    };
+  }
+
+  private static async assertCanReadContent(
+    doc: LessonDocument | MaterialDocument,
+    label: string,
+    user?: IUser,
+    activeRole?: UserRole,
+  ): Promise<void> {
+    if (activeRole === UserRole.ADMIN || activeRole === UserRole.SUPER_ADMIN) return;
+
+    const isPublished = String(doc.status) === LessonStatus.PUBLISHED;
+    if (isPublished && String(doc.visibility) === LessonVisibility.PUBLIC) return;
+
+    const isTeacher = activeRole === UserRole.TEACHER;
+    // Do not reveal that an unpublished or private item exists
+    if (!isTeacher && (!isPublished || String(doc.visibility) === LessonVisibility.PRIVATE)) {
+      throw new NotFoundError(label);
+    }
+
+    const access = await resolveAcademicAccess(user?._id?.toString(), activeRole);
+    if (access.unrestricted) return;
+    if (!doc.courseId || !access.courseIds.includes(doc.courseId.toString())) {
+      throw new ForbiddenError('You must be actively enrolled in this course to access this content.');
+    }
   }
 
   // ====================================================
@@ -196,16 +230,8 @@ export class LearningService {
       filter.courseId = new mongoose.Types.ObjectId(query.courseId);
     }
 
-    const isStudent = activeRole === UserRole.STUDENT;
-    const isTeacher = activeRole === UserRole.TEACHER;
-    const isAdmin = activeRole === UserRole.ADMIN || activeRole === UserRole.SUPER_ADMIN;
-
-    if (isStudent || (!isAdmin && !isTeacher)) {
-      // Students only see published lessons
-      filter.status = LessonStatus.PUBLISHED;
-    } else if (query.status) {
-      filter.status = query.status;
-    }
+    if (query.status) filter.status = query.status;
+    Object.assign(filter, await this.readableContentFilter(user, activeRole));
 
     const docs = await Lesson.find(filter).sort({ sequenceOrder: 1, createdAt: 1 });
     return docs.map(toILesson);
@@ -225,24 +251,7 @@ export class LearningService {
       throw new NotFoundError('Lesson not found.');
     }
 
-    const isStudent = activeRole === UserRole.STUDENT;
-    const isAdmin = activeRole === UserRole.ADMIN || activeRole === UserRole.SUPER_ADMIN;
-    const isTeacher = activeRole === UserRole.TEACHER;
-
-    if (isStudent) {
-      // Protect draft/unpublished lessons
-      if (doc.status !== LessonStatus.PUBLISHED) {
-        throw new NotFoundError('Lesson not found or unpublished.');
-      }
-
-      // Check enrollment entitlement if visibility is enrollment-only
-      if (doc.visibility === LessonVisibility.ENROLLMENT_ONLY && doc.courseId && user) {
-        const isEnrolled = await this.verifyStudentEnrollment(user._id, doc.courseId.toString());
-        if (!isEnrolled) {
-          throw new ForbiddenError('You must be actively enrolled in this course to access this lesson.');
-        }
-      }
-    }
+    await this.assertCanReadContent(doc, 'Lesson', user, activeRole);
 
     return toILesson(doc);
   }
@@ -393,13 +402,7 @@ export class LearningService {
       filter.moduleId = new mongoose.Types.ObjectId(query.moduleId);
     }
 
-    const isStudent = activeRole === UserRole.STUDENT;
-    const isAdmin = activeRole === UserRole.ADMIN || activeRole === UserRole.SUPER_ADMIN;
-    const isTeacher = activeRole === UserRole.TEACHER;
-
-    if (isStudent || (!isAdmin && !isTeacher)) {
-      filter.status = MaterialStatus.PUBLISHED;
-    }
+    Object.assign(filter, await this.readableContentFilter(user, activeRole));
 
     const docs = await LearningMaterial.find(filter).sort({ createdAt: -1 });
     return docs.map(toILearningMaterial);
@@ -419,19 +422,7 @@ export class LearningService {
       throw new NotFoundError('Learning material not found.');
     }
 
-    const isStudent = activeRole === UserRole.STUDENT;
-
-    if (isStudent) {
-      if (doc.status !== MaterialStatus.PUBLISHED) {
-        throw new NotFoundError('Learning material not found or unpublished.');
-      }
-      if (doc.visibility === MaterialVisibility.ENROLLMENT_ONLY && doc.courseId && user) {
-        const isEnrolled = await this.verifyStudentEnrollment(user._id, doc.courseId.toString());
-        if (!isEnrolled) {
-          throw new ForbiddenError('Active course enrollment required to access this material.');
-        }
-      }
-    }
+    await this.assertCanReadContent(doc, 'Learning material', user, activeRole);
 
     return toILearningMaterial(doc);
   }
@@ -584,31 +575,19 @@ export class LearningService {
   ): Promise<IClassSession[]> {
     const filter: Record<string, any> = {};
 
-    const isStudent = activeRole === UserRole.STUDENT;
-    const isTeacher = activeRole === UserRole.TEACHER;
-    const isAdmin = activeRole === UserRole.ADMIN || activeRole === UserRole.SUPER_ADMIN;
+    if (query.courseId && mongoose.Types.ObjectId.isValid(query.courseId)) {
+      filter.courseId = new mongoose.Types.ObjectId(query.courseId);
+    }
+    if (query.teacherId && mongoose.Types.ObjectId.isValid(query.teacherId)) {
+      filter.teacherId = new mongoose.Types.ObjectId(query.teacherId);
+    }
 
-    if (isStudent && user) {
-      // Find all active batch enrollments for this student (IDOR protection)
-      const enrollments = await Enrollment.find({
-        studentId: new mongoose.Types.ObjectId(user._id),
-        status: EnrollmentStatus.ACTIVE,
-      }).select('batchId');
-
-      const enrolledBatchIds = enrollments.map((e) => e.batchId);
-      filter.batchId = { $in: enrolledBatchIds };
-    } else {
-      if (query.batchId && mongoose.Types.ObjectId.isValid(query.batchId)) {
-        filter.batchId = new mongoose.Types.ObjectId(query.batchId);
-      }
-      if (query.courseId && mongoose.Types.ObjectId.isValid(query.courseId)) {
-        filter.courseId = new mongoose.Types.ObjectId(query.courseId);
-      }
-      if (query.teacherId && mongoose.Types.ObjectId.isValid(query.teacherId)) {
-        filter.teacherId = new mongoose.Types.ObjectId(query.teacherId);
-      } else if (isTeacher && user && !query.batchId && !query.courseId) {
-        filter.teacherId = new mongoose.Types.ObjectId(user._id);
-      }
+    const access = await resolveAcademicAccess(user?._id?.toString(), activeRole);
+    if (!access.unrestricted) {
+      // Meeting links and passwords must only reach people in the batch
+      filter.batchId = scopedIdFilter(query.batchId, access.batchIds);
+    } else if (query.batchId && mongoose.Types.ObjectId.isValid(query.batchId)) {
+      filter.batchId = new mongoose.Types.ObjectId(query.batchId);
     }
 
     if (query.status) {
@@ -633,18 +612,10 @@ export class LearningService {
       throw new NotFoundError('Class session not found.');
     }
 
-    const isStudent = activeRole === UserRole.STUDENT;
-    if (isStudent && user) {
-      // Verify student is enrolled in the session's batch
-      const isEnrolled = await Enrollment.findOne({
-        studentId: new mongoose.Types.ObjectId(user._id),
-        batchId: doc.batchId,
-        status: EnrollmentStatus.ACTIVE,
-      });
-
-      if (!isEnrolled) {
-        throw new ForbiddenError('You are not enrolled in the cohort scheduled for this class session.');
-      }
+    const access = await resolveAcademicAccess(user?._id?.toString(), activeRole);
+    const isOwnSession = Boolean(user) && doc.teacherId?.toString() === user?._id?.toString();
+    if (!access.unrestricted && !isOwnSession && !access.batchIds.includes(doc.batchId.toString())) {
+      throw new ForbiddenError('You are not enrolled in the batch scheduled for this class session.');
     }
 
     return toIClassSession(doc);

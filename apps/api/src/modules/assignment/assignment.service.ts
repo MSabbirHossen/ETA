@@ -40,6 +40,7 @@ import {
   PrivateFileUploadsDisabledError,
 } from '../../common/errors.js';
 import { getEnv } from '../../config/env.js';
+import { resolveAcademicAccess, scopedIdFilter } from '../../common/academic-access.js';
 
 export class AssignmentService {
   // ----------------------------------------------------
@@ -217,37 +218,26 @@ export class AssignmentService {
   ): Promise<IAssignment[]> {
     const filter: Record<string, any> = {};
 
-    const isStudent = activeRole === UserRole.STUDENT;
-    const isTeacher = activeRole === UserRole.TEACHER;
-    const isAdmin = activeRole === UserRole.ADMIN || activeRole === UserRole.SUPER_ADMIN;
+    if (query.courseId && mongoose.Types.ObjectId.isValid(query.courseId)) {
+      filter.courseId = new mongoose.Types.ObjectId(query.courseId);
+    }
+    if (query.subjectId && mongoose.Types.ObjectId.isValid(query.subjectId)) {
+      filter.subjectId = new mongoose.Types.ObjectId(query.subjectId);
+    }
 
-    if (isStudent && user) {
-      // Find all active batch enrollments for student (IDOR protection)
-      const enrollments = await Enrollment.find({
-        studentId: new mongoose.Types.ObjectId(user._id),
-        status: EnrollmentStatus.ACTIVE,
-      }).select('batchId');
+    const access = await resolveAcademicAccess(user?._id?.toString(), activeRole);
+    if (!access.unrestricted) {
+      filter.batchId = scopedIdFilter(query.batchId, access.batchIds);
+    } else if (query.batchId && mongoose.Types.ObjectId.isValid(query.batchId)) {
+      filter.batchId = new mongoose.Types.ObjectId(query.batchId);
+    }
 
-      const enrolledBatchIds = enrollments.map((e) => e.batchId);
-      filter.batchId = { $in: enrolledBatchIds };
+    if (access.unrestricted || activeRole === UserRole.TEACHER) {
+      if (query.status) filter.status = query.status;
+    } else {
+      // Learners and guardians only see coursework that has been released
       filter.status = { $in: [AssignmentStatus.PUBLISHED, AssignmentStatus.CLOSED] };
       filter.publishDate = { $lte: new Date() };
-    } else {
-      if (query.batchId && mongoose.Types.ObjectId.isValid(query.batchId)) {
-        filter.batchId = new mongoose.Types.ObjectId(query.batchId);
-      }
-      if (query.courseId && mongoose.Types.ObjectId.isValid(query.courseId)) {
-        filter.courseId = new mongoose.Types.ObjectId(query.courseId);
-      }
-      if (query.subjectId && mongoose.Types.ObjectId.isValid(query.subjectId)) {
-        filter.subjectId = new mongoose.Types.ObjectId(query.subjectId);
-      }
-      if (query.status) {
-        filter.status = query.status;
-      }
-      if (isTeacher && user && !query.batchId && !query.courseId) {
-        filter.teacherId = new mongoose.Types.ObjectId(user._id);
-      }
     }
 
     const docs = await Assignment.find(filter).sort({ dueDate: 1, createdAt: -1 });
@@ -268,14 +258,16 @@ export class AssignmentService {
       throw new NotFoundError('Assignment not found.');
     }
 
-    const isStudent = activeRole === UserRole.STUDENT;
-    if (isStudent && user) {
-      if (doc.status !== AssignmentStatus.PUBLISHED && doc.status !== AssignmentStatus.CLOSED) {
-        throw new NotFoundError('Assignment not found or not published.');
+    const access = await resolveAcademicAccess(user?._id?.toString(), activeRole);
+    if (!access.unrestricted) {
+      const isReleased =
+        [AssignmentStatus.PUBLISHED, AssignmentStatus.CLOSED].includes(doc.status) &&
+        doc.publishDate.getTime() <= Date.now();
+      if (activeRole !== UserRole.TEACHER && !isReleased) {
+        throw new NotFoundError('Assignment');
       }
-      const isEnrolled = await this.verifyStudentEnrollment(user._id, doc.batchId.toString());
-      if (!isEnrolled) {
-        throw new ForbiddenError('You are not enrolled in the cohort assigned to this coursework.');
+      if (!access.batchIds.includes(doc.batchId.toString())) {
+        throw new ForbiddenError('You are not enrolled in the batch assigned to this coursework.');
       }
     }
 

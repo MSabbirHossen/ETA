@@ -51,7 +51,7 @@ vi.mock('../academic/batch.model.js', () => {
 });
 
 vi.mock('../academic/enrollment.model.js', () => {
-  const MockEnrollment: any = { findOne: vi.fn(), create: vi.fn() };
+  const MockEnrollment: any = { findOne: vi.fn(), create: vi.fn(), countDocuments: vi.fn() };
   return { Enrollment: MockEnrollment };
 });
 
@@ -323,6 +323,11 @@ describe('AdmissionService', () => {
       };
       (AdmissionApplication.findById as any).mockResolvedValue(mockDoc);
 
+      (Batch.findById as any).mockReturnValue({
+        select: vi.fn().mockReturnThis(),
+        lean: vi.fn().mockResolvedValue({ studentLimit: 30 }),
+      });
+      (Enrollment.countDocuments as any).mockResolvedValue(3);
       (Enrollment.findOne as any).mockResolvedValue(null);
       (Enrollment.create as any).mockResolvedValue({
         _id: enrollmentId,
@@ -347,7 +352,10 @@ describe('AdmissionService', () => {
       expect(mockUser.roles).toContain(UserRole.STUDENT);
       expect(mockUser.save).toHaveBeenCalled();
       expect(Enrollment.create).toHaveBeenCalled();
-      expect(GuardianLink.create).toHaveBeenCalled();
+      // The applicant typed this address, so an administrator has to verify the link
+      expect(GuardianLink.create).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'PENDING', verified: false }),
+      );
       expect(mockDoc.status).toBe(AdmissionStatus.ENROLLED);
       expect(res.alreadyEnrolled).toBe(false);
     });

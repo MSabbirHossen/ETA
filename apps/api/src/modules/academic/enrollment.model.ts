@@ -60,7 +60,7 @@ const enrollmentSchema = new Schema<EnrollmentDocument>(
     paymentStatus: {
       type: String,
       enum: Object.values(PaymentStatus),
-      default: PaymentStatus.WAIVED,
+      default: PaymentStatus.PENDING,
       index: true,
     },
     progress: {

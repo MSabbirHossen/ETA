@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import {
+import { EnrollmentStatus,
   UserRole,
   type IUser,
   type ICalendarEvent,
@@ -24,6 +24,7 @@ import { Enrollment } from '../academic/enrollment.model';
 import { GuardianLink } from '../users/guardian-link.model';
 import { ManualCalendarEvent, toManualCalendarEventDTO } from './manual-event.model';
 import { CalendarProjector } from './calendar-projector';
+import { resolveAcademicAccess } from '../../common/academic-access.js';
 
 export class CalendarService {
   /**
@@ -143,6 +144,11 @@ export class CalendarService {
         });
         if (!b) {
           throw new ForbiddenError('You are not assigned to this batch.');
+        }
+      } else {
+        const { courseIds } = await resolveAcademicAccess(actorId, UserRole.TEACHER);
+        if (!courseIds.includes(dto.courseId!)) {
+          throw new ForbiddenError('You are not assigned to this course.');
         }
       }
     }
@@ -281,7 +287,7 @@ export class CalendarService {
       const studentObjId = new mongoose.Types.ObjectId(actor._id);
       const enrollments = await Enrollment.find({
         studentId: studentObjId,
-        status: 'active',
+        status: EnrollmentStatus.ACTIVE,
       })
         .select('batchId courseId')
         .lean();
@@ -345,7 +351,7 @@ export class CalendarService {
       const eligibleStudentIds = activeLinks.map((l) => new mongoose.Types.ObjectId(l.studentId.toString()));
       const enrollments = await Enrollment.find({
         studentId: { $in: eligibleStudentIds },
-        status: 'active',
+        status: EnrollmentStatus.ACTIVE,
       })
         .select('batchId courseId')
         .lean();

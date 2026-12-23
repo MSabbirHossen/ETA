@@ -127,6 +127,7 @@ export class AttendanceService {
         guardianId: actorId,
         studentId: targetStudentId,
         status: 'ACTIVE',
+        verified: true,
       }).lean();
       if (link) {
         return targetStudentId;
@@ -732,6 +733,16 @@ export class AttendanceService {
     }
     if (filter?.batchId && mongoose.Types.ObjectId.isValid(filter.batchId)) {
       query.batchId = new mongoose.Types.ObjectId(filter.batchId);
+    }
+
+    const canListSessions = [
+      UserRole.STAFF,
+      UserRole.ADMIN,
+      UserRole.SUPER_ADMIN,
+      UserRole.TEACHER,
+    ].some((role) => actorRoles.includes(role));
+    if (!canListSessions) {
+      throw new ForbiddenError('You are not authorized to view class attendance');
     }
 
     // If teacher, only include sessions they teach or where they are assigned to batch/course

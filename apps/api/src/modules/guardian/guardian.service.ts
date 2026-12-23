@@ -1,4 +1,5 @@
-import { UserRole, UserStatus, type CreateGuardianLinkDto, type UpdateGuardianLinkDto, type IGuardianLink } from '@eta/types';
+import { randomUUID } from 'node:crypto';
+import { EnrollmentStatus, UserRole, UserStatus, type CreateGuardianLinkDto, type UpdateGuardianLinkDto, type IGuardianLink } from '@eta/types';
 import { GuardianLink, type GuardianLinkDocument } from '../users/guardian-link.model.js';
 import { User } from '../users/user.model.js';
 import { Enrollment } from '../academic/enrollment.model.js';
@@ -117,11 +118,19 @@ export class GuardianService {
       guardianUser = await User.findById(dto.guardianId);
     } else if (dto.guardianEmail) {
       guardianUser = await User.findOne({ email: dto.guardianEmail.trim().toLowerCase() });
+      // Whoever registered this address first may not own it. Linking them would hand
+      // over a child's records, so the address has to be confirmed first.
+      const isInvited = guardianUser?.firebaseUid?.startsWith('invited_guardian_');
+      if (guardianUser && !guardianUser.emailVerified && !isInvited) {
+        throw new BadRequestError(
+          'This guardian has not verified their email address yet. Ask them to verify it, then link again.',
+        );
+      }
       if (!guardianUser) {
         const emailLower = dto.guardianEmail.trim().toLowerCase();
         const fallbackName = emailLower.split('@')[0] || 'Guardian';
         guardianUser = await User.create({
-          firebaseUid: `invited_guardian_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          firebaseUid: `invited_guardian_${randomUUID()}`,
           name: fallbackName,
           email: emailLower,
           roles: [UserRole.GUARDIAN],
@@ -215,6 +224,7 @@ export class GuardianService {
     await link.save();
 
     if (verified) {
+      await User.updateOne({ _id: link.guardianId }, { $addToSet: { roles: UserRole.GUARDIAN } });
       const linkObj = (link.toObject ? link.toObject() : link) as unknown as IGuardianLink;
       NotificationDispatcher.dispatchGuardianLinkVerified(linkObj).catch((err) => {
         console.error('[GuardianService] Notification dispatch failed:', err?.message || err);
@@ -354,7 +364,7 @@ export class GuardianService {
 
       const enrollments = await Enrollment.find({
         studentId: student._id,
-        status: 'active',
+        status: EnrollmentStatus.ACTIVE,
       })
         .populate('courseId', 'title code level')
         .populate('batchId', 'name code startDate endDate');

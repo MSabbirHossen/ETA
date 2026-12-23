@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import {
   AdmissionStatus,
   EnrollmentStatus,
@@ -34,6 +35,7 @@ import {
 import { getEnv } from '../../config/env.js';
 import { AuditService } from '../audit/audit.service.js';
 import { AuditAction, AuditCategory, AuditSeverity, AuditResult, AuditActorType } from '@eta/types';
+import { containsText } from '../../common/text.js';
 
 export interface ApplicationListFilter {
   status?: AdmissionStatus;
@@ -337,11 +339,10 @@ export class AdmissionService {
     if (filter.batchId) query.batchId = filter.batchId;
 
     if (filter.search) {
-      const s = filter.search.trim();
       query.$or = [
-        { 'personalInfo.fullName': { $regex: s, $options: 'i' } },
-        { 'personalInfo.email': { $regex: s, $options: 'i' } },
-        { 'personalInfo.phone': { $regex: s, $options: 'i' } },
+        { 'personalInfo.fullName': containsText(filter.search) },
+        { 'personalInfo.email': containsText(filter.search) },
+        { 'personalInfo.phone': containsText(filter.search) },
       ];
     }
 
@@ -557,27 +558,31 @@ export class AdmissionService {
     });
 
     if (!enrollment) {
+      const batch = await Batch.findById(application.batchId).select('studentLimit').lean();
+      const taken = await Enrollment.countDocuments({
+        batchId: application.batchId,
+        status: { $in: [EnrollmentStatus.ACTIVE, EnrollmentStatus.PENDING] },
+      });
+      if (batch?.studentLimit && taken >= batch.studentLimit) {
+        throw new BadRequestError('This batch is full. Choose another batch before enrolling.');
+      }
       enrollment = await Enrollment.create({
         studentId: applicantId,
         courseId: application.courseId,
         batchId: application.batchId,
         status: EnrollmentStatus.ACTIVE,
         source: EnrollmentSource.ADMISSION,
-        paymentStatus: dto?.paymentStatus ?? PaymentStatus.WAIVED,
+        paymentStatus: dto?.paymentStatus ?? PaymentStatus.PENDING,
         enrollmentDate: new Date(),
       });
     }
 
-    // 3. Link Guardian if guardian contact details were provided
+    // 3. Propose a guardian link. The address was typed by the applicant, so an
+    //    administrator has to verify the link before it gives access to anything.
     if (application.guardianInfo?.email) {
       const guardianEmail = application.guardianInfo.email.trim().toLowerCase();
       const guardianUser = await User.findOne({ email: guardianEmail });
-      if (guardianUser) {
-        if (!guardianUser.roles.includes(UserRole.GUARDIAN)) {
-          guardianUser.roles.push(UserRole.GUARDIAN);
-          await guardianUser.save();
-        }
-
+      if (guardianUser && guardianUser._id.toString() !== applicantId) {
         const existingLink = await GuardianLink.findOne({
           guardianId: guardianUser._id,
           studentId: applicantId,
@@ -586,13 +591,11 @@ export class AdmissionService {
         if (!existingLink) {
           await GuardianLink.create({
             guardianId: guardianUser._id,
-            studentId: applicantId,
+            studentId: user._id,
             relationship: application.guardianInfo.relationship || 'GUARDIAN',
-            status: 'ACTIVE',
-            verified: true,
-            verifiedBy: reviewerId,
-            verifiedAt: new Date(),
-            linkedBy: reviewerId,
+            status: 'PENDING',
+            verified: false,
+            linkedBy: new mongoose.Types.ObjectId(reviewerId),
           });
         }
       }

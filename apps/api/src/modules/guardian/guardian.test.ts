@@ -26,7 +26,7 @@ vi.mock('../users/guardian-link.model.js', async () => {
 });
 
 vi.mock('../users/user.model.js', () => {
-  const MockUser: any = { findById: vi.fn(), findOne: vi.fn() };
+  const MockUser: any = { findById: vi.fn(), findOne: vi.fn(), updateOne: vi.fn() };
   return { User: MockUser };
 });
 
