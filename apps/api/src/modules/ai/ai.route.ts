@@ -10,16 +10,18 @@ import {
   rubricFeedbackSchema,
 } from '@eta/validation';
 import { Permission } from '@eta/types';
+import { getEnv } from '../../config/env.js';
 
 const router = Router();
 
 // =========================================================================
 // AI KILL SWITCH & FEATURE FLAG (PRD §103, §104)
 // =========================================================================
-router.use((_req, res, next) => {
-  const isFeatureDisabled = process.env.FEATURE_AI_STUDY_ASSISTANT === 'false';
-  const provider = (process.env.AI_PROVIDER || 'mock').toLowerCase();
-  if (isFeatureDisabled || provider === 'disabled') {
+// Limited to /ai: this router is mounted at the API root, so an unscoped guard
+// would also answer 503 for every route registered after it.
+router.use('/ai', (_req, res, next) => {
+  const { FEATURE_AI_STUDY_ASSISTANT, AI_PROVIDER } = getEnv();
+  if (!FEATURE_AI_STUDY_ASSISTANT || AI_PROVIDER === 'disabled') {
     return res.status(503).json({
       success: false,
       error: {
@@ -48,6 +50,7 @@ router.post(
   authenticate,
   requirePermissions(Permission.AI_CHAT),
   aiRateLimit(30, 15),
+  validateBody(askEtaSchema),
   (req, res, next) => aiController.stream(req, res, next),
 );
 
@@ -79,6 +82,7 @@ router.get(
   '/ai/lessons/:lessonId/summary',
   authenticate,
   requirePermissions(Permission.AI_CHAT),
+  aiRateLimit(30, 15),
   (req, res, next) => aiController.summarizeLesson(req, res, next),
 );
 
@@ -113,6 +117,7 @@ router.get(
   '/ai/study-plan',
   authenticate,
   requirePermissions(Permission.AI_STUDY_PLAN),
+  aiRateLimit(30, 15),
   (req, res, next) => aiController.getStudyPlan(req, res, next),
 );
 
@@ -122,6 +127,7 @@ router.get(
 router.get(
   '/ai/search/semantic',
   authenticate,
+  aiRateLimit(30, 15),
   (req, res, next) => aiController.semanticSearch(req, res, next),
 );
 

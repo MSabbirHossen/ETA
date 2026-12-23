@@ -3,6 +3,15 @@ import { AIProviderFactory } from './provider/provider.factory.js';
 import { DisabledAIProvider } from './provider/disabled.provider.js';
 import { aiRouter } from './ai.route.js';
 
+// The real getEnv caches the first result; these tests change the variables between cases
+vi.mock('../../config/env.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../config/env.js')>()),
+  getEnv: () => ({
+    AI_PROVIDER: process.env.AI_PROVIDER ?? 'mock',
+    FEATURE_AI_STUDY_ASSISTANT: process.env.FEATURE_AI_STUDY_ASSISTANT !== 'false',
+  }),
+}));
+
 describe('AI Kill Switch & Disabled Mode — PRD §103, §104', () => {
   const originalEnv = { ...process.env };
 

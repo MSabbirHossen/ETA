@@ -30,6 +30,7 @@ import { MessagingAuthorizationService } from './messaging-authorization.service
 import { User } from '../users/user.model';
 import { NotificationDispatcher } from '../communication/notification-dispatcher';
 import { toValidObjectId } from '@eta/utils';
+import { containsText } from '../../common/text.js';
 
 export class MessagingService {
   /**
@@ -83,8 +84,8 @@ export class MessagingService {
     }
     if (query.search) {
       filter.$or = [
-        { subject: { $regex: query.search, $options: 'i' } },
-        { 'lastMessage.bodyPreview': { $regex: query.search, $options: 'i' } },
+        { subject: containsText(query.search) },
+        { 'lastMessage.bodyPreview': containsText(query.search) },
       ];
     }
 

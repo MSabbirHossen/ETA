@@ -151,19 +151,18 @@ auditLogSchema.index({ severity: 1, occurredAt: -1 });
 // ---------------------------------------------------------------------------
 // Append-Only Immutability Protection Hooks — PRD §56
 // ---------------------------------------------------------------------------
-auditLogSchema.pre('save', function (next) {
+auditLogSchema.pre('save', function () {
   if (!this.isNew) {
-    return next(new Error('Audit logs are append-only and cannot be modified.'));
+    throw new Error('Audit logs are append-only and cannot be modified.');
   }
-  next();
 });
 
-auditLogSchema.pre(['updateOne', 'updateMany', 'findOneAndUpdate'], function (next) {
-  next(new Error('Audit logs are immutable. Update operations are prohibited.'));
+auditLogSchema.pre(['updateOne', 'updateMany', 'findOneAndUpdate'], function () {
+  throw new Error('Audit logs are immutable. Update operations are prohibited.');
 });
 
-auditLogSchema.pre(['deleteOne', 'deleteMany', 'findOneAndDelete'], function (next) {
-  next(new Error('Audit logs cannot be deleted through standard application flow.'));
+auditLogSchema.pre(['deleteOne', 'deleteMany', 'findOneAndDelete'], function () {
+  throw new Error('Audit logs cannot be deleted through standard application flow.');
 });
 
 /**

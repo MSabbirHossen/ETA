@@ -52,7 +52,7 @@ export class ResourceController {
     try {
       const parsedQuery = resourceQuerySchema.parse(req.query);
       const currentUser = {
-        id: req.user!.id,
+        id: req.user!._id.toString(),
         roles: req.user!.roles,
       };
       const result = await ResourceService.getAdminResources(parsedQuery, currentUser);
@@ -86,7 +86,7 @@ export class ResourceController {
     try {
       const dto = createResourceSchema.parse(req.body);
       const currentUser = {
-        id: req.user!.id,
+        id: req.user!._id.toString(),
         name: req.user!.name || 'Staff Contributor',
         roles: req.user!.roles,
       };
@@ -102,7 +102,7 @@ export class ResourceController {
       const { id } = req.params;
       const dto = updateResourceSchema.parse(req.body);
       const currentUser = {
-        id: req.user!.id,
+        id: req.user!._id.toString(),
         roles: req.user!.roles,
       };
       const updated = await ResourceService.updateResource(id as string, dto, currentUser);
@@ -115,7 +115,7 @@ export class ResourceController {
   static async publishResource(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const { id } = req.params;
-      const published = await ResourceService.publishResource(id as string, req.user!.id);
+      const published = await ResourceService.publishResource(id as string, req.user!._id.toString());
       sendSuccess(res, published, 'Resource published successfully');
     } catch (err) {
       next(err);
@@ -125,7 +125,7 @@ export class ResourceController {
   static async archiveResource(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const { id } = req.params;
-      const archived = await ResourceService.archiveResource(id as string, req.user!.id);
+      const archived = await ResourceService.archiveResource(id as string, req.user!._id.toString());
       sendSuccess(res, archived, 'Resource archived successfully');
     } catch (err) {
       next(err);

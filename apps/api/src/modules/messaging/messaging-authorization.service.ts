@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { UserRole, type IUser, ConversationType } from '@eta/types';
+import { EnrollmentStatus, UserStatus, UserRole, type IUser, ConversationType } from '@eta/types';
 import { ForbiddenError, NotFoundError, BadRequestError } from '../../common/errors';
 import { User } from '../users/user.model';
 import { Batch } from '../academic/batch.model';
@@ -41,7 +41,7 @@ export class MessagingAuthorizationService {
       throw new NotFoundError('Recipient user');
     }
 
-    if (recipient.status !== 'active') {
+    if (recipient.status !== UserStatus.ACTIVE) {
       throw new ForbiddenError('Cannot message an inactive or suspended user');
     }
 
@@ -150,7 +150,7 @@ export class MessagingAuthorizationService {
     // Find active enrollments of student
     const activeEnrollments = await Enrollment.find({
       studentId: studentObjId,
-      status: 'active',
+      status: EnrollmentStatus.ACTIVE,
     })
       .select('courseId batchId')
       .lean();
