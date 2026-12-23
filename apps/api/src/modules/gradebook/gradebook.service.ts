@@ -17,7 +17,7 @@ import { AssessmentModel } from '../assessment/assessment.model.js';
 import { AssessmentAttemptModel } from '../assessment/attempt.model.js';
 import { AttendanceSession, AttendanceRecord } from '../attendance/attendance.model.js';
 import { NotificationDispatcher } from '../communication/notification-dispatcher.js';
-import {
+import { AssignmentStatus,
   UserRole,
   EnrollmentStatus,
   GradeSourceType,
@@ -85,6 +85,12 @@ export const DEFAULT_GRADEBOOK_CATEGORIES: IGradeCategoryConfig[] = [
   },
 ];
 
+const RELEASED_GRADE_STATUSES: GradePublicationStatus[] = [
+  GradePublicationStatus.PUBLISHED,
+  GradePublicationStatus.CORRECTED,
+  GradePublicationStatus.ARCHIVED,
+];
+
 export class GradebookService {
   // ==========================================================================
   // Authorization Helpers
@@ -145,6 +151,7 @@ export class GradebookService {
         guardianId: actorId,
         studentId: targetStudentId,
         status: 'ACTIVE',
+        verified: true,
       }).lean();
       if (link) {
         return;
@@ -253,7 +260,7 @@ export class GradebookService {
     const assignments = await Assignment.find({
       courseId,
       batchId,
-      status: { $ne: 'DRAFT' },
+      status: { $in: [AssignmentStatus.PUBLISHED, AssignmentStatus.CLOSED] },
     }).lean();
     const assignmentIds = assignments.map((a: any) => a._id);
 
@@ -265,14 +272,14 @@ export class GradebookService {
     const assessments: any[] = await AssessmentModel.find({
       courseId,
       batchId,
-      status: { $ne: 'DRAFT' },
+      status: { $in: ['PUBLISHED', 'LIVE', 'CLOSED'] },
     }).lean();
     const assessmentIds = assessments.map((a: any) => a._id);
 
     const attempts: any[] = await AssessmentAttemptModel.find({
       assessmentId: { $in: assessmentIds },
       studentId: { $in: studentIds },
-      status: { $in: ['SUBMITTED', 'EXPIRED'] },
+      status: { $ne: 'IN_PROGRESS' },
     }).lean();
 
     const finalizedSessions = await AttendanceSession.find({
@@ -298,6 +305,13 @@ export class GradebookService {
 
     // 4. Calculate grades per student
     for (const studentId of studentIds) {
+      // Released grades only change through an audited correction
+      const released = existingMap.get(studentId);
+      if (released && RELEASED_GRADE_STATUSES.includes(released.publicationStatus)) {
+        computedResults.push(released as unknown as IStudentGradeResult);
+        continue;
+      }
+
       const user = userMap.get(studentId);
       const categoryItemsMap = new Map<string, IGradeItemScore[]>();
 
@@ -308,7 +322,18 @@ export class GradebookService {
 
       // Populate Assignment items
       const studentSubmissions = submissions.filter((s: any) => s.studentId.toString() === studentId);
-      const subMap = new Map<string, any>(studentSubmissions.map((s: any) => [s.assignmentId.toString(), s]));
+      // With several attempts, the newest graded one counts, otherwise the newest one
+      const subMap = new Map<string, any>();
+      const newestLast = [...studentSubmissions].sort(
+        (a: any, b: any) => (a.attemptNumber ?? 0) - (b.attemptNumber ?? 0)
+      );
+      for (const submission of newestLast) {
+        const key = submission.assignmentId.toString();
+        const isGraded = submission.status === SubmissionStatus.GRADED;
+        if (isGraded || subMap.get(key)?.status !== SubmissionStatus.GRADED) {
+          subMap.set(key, submission);
+        }
+      }
 
       for (const assignment of assignments) {
         const sub = subMap.get(assignment._id.toString());
@@ -316,6 +341,8 @@ export class GradebookService {
         let isMissing = false;
         let isLate = false;
         let deduction = 0;
+        // Work a teacher has not marked, or that is not due yet, must not count as zero
+        let isExcused = false;
         let rawStatus: string | undefined;
 
         if (sub) {
@@ -330,12 +357,12 @@ export class GradebookService {
               obtained = rawScore;
             }
           } else {
-            // Not yet graded by teacher
-            obtained = 0;
+            isExcused = true;
           }
+        } else if (assignment.dueDate && new Date(assignment.dueDate).getTime() > Date.now()) {
+          isExcused = true;
         } else {
           isMissing = true;
-          obtained = 0;
         }
 
         const maxMarks = assignment.totalMarks || 100;
@@ -351,6 +378,7 @@ export class GradebookService {
           isLate,
           latePenaltyDeduction: deduction,
           isMissing,
+          isExcused,
           rawStatus,
         };
 
@@ -409,19 +437,23 @@ export class GradebookService {
 
         let obtained = 0;
         let isMissing = false;
+        let isExcused = false;
         let rawStatus: string | undefined;
 
         if (chosenAttempt) {
           rawStatus = chosenAttempt.gradingStatus;
           if (
-            chosenAttempt.gradingStatus === 'GRADED' ||
+            chosenAttempt.gradingStatus === 'MANUALLY_GRADED' ||
             chosenAttempt.gradingStatus === 'AUTO_GRADED'
           ) {
             obtained = chosenAttempt.obtainedMarks ?? 0;
+          } else {
+            isExcused = true;
           }
+        } else if (assessment.dueAt && new Date(assessment.dueAt).getTime() > Date.now()) {
+          isExcused = true;
         } else {
           isMissing = true;
-          obtained = 0;
         }
 
         const maxMarks = assessment.totalMarks || 100;
@@ -435,6 +467,7 @@ export class GradebookService {
           obtainedMarks: obtained,
           normalizedPercentage,
           isMissing,
+          isExcused,
           rawStatus,
         };
 
@@ -510,12 +543,19 @@ export class GradebookService {
         calculatedAt: new Date(),
       };
 
+      // A changed grade needs to be reviewed and approved again
+      if (existing && existing.finalPercentage !== calcOutput.finalPercentage) {
+        updatePayload.publicationStatus = GradePublicationStatus.DRAFT;
+      }
+
       const savedResult = await GradeResult.findOneAndUpdate(
         { courseId, batchId, studentId },
         {
           $set: updatePayload,
           $setOnInsert: {
-            publicationStatus: GradePublicationStatus.DRAFT,
+            ...(updatePayload.publicationStatus
+              ? {}
+              : { publicationStatus: GradePublicationStatus.DRAFT }),
             override: { isOverridden: false },
             correctionHistory: [],
           },
@@ -637,7 +677,6 @@ export class GradebookService {
           publicationStatus: GradePublicationStatus.TEACHER_REVIEWED,
           reviewedBy: actorId,
           reviewedAt: new Date(),
-          ...(dto.comments ? { teacherFeedback: dto.comments } : {}),
         },
       }
     );
@@ -700,17 +739,19 @@ export class GradebookService {
       throw new ForbiddenError('Only authorized administrators can publish academic results.');
     }
 
+    const approved = await GradeResult.find({
+      courseId,
+      batchId,
+      publicationStatus: GradePublicationStatus.ADMIN_APPROVED,
+    }).lean();
+    if (approved.length === 0) {
+      throw new BadRequestError('No approved grades to publish. Approve the results first.');
+    }
+
     const updateRes = await GradeResult.updateMany(
       {
-        courseId,
-        batchId,
-        publicationStatus: {
-          $in: [
-            GradePublicationStatus.ADMIN_APPROVED,
-            GradePublicationStatus.TEACHER_REVIEWED,
-            GradePublicationStatus.DRAFT,
-          ],
-        },
+        _id: { $in: approved.map((result) => result._id) },
+        publicationStatus: GradePublicationStatus.ADMIN_APPROVED,
       },
       {
         $set: {
@@ -721,19 +762,14 @@ export class GradebookService {
       }
     );
 
-    // Side-effect: query published results and dispatch student/guardian grade notifications
-    GradeResult.find({ courseId, batchId, publicationStatus: GradePublicationStatus.PUBLISHED })
-      .lean()
-      .then((results) => {
-        for (const res of results) {
-          NotificationDispatcher.dispatchGradePublished(res as unknown as IStudentGradeResult).catch((err) => {
-            console.error('[GradebookService] Notification dispatch failed:', err?.message || err);
-          });
+    // Only the grades published now: earlier ones were already announced
+    for (const result of approved) {
+      NotificationDispatcher.dispatchGradePublished(result as unknown as IStudentGradeResult).catch(
+        (err) => {
+          console.error('[GradebookService] Notification dispatch failed:', err?.message || err);
         }
-      })
-      .catch((err) => {
-        console.error('[GradebookService] Failed to query grade results for notification:', err?.message || err);
-      });
+      );
+    }
 
     await AuditService.record({
       actor: {
@@ -781,6 +817,9 @@ export class GradebookService {
     if (!result) {
       throw new NotFoundError('Student grade record not found. Please calculate grades first.');
     }
+    if (RELEASED_GRADE_STATUSES.includes(result.publicationStatus)) {
+      throw new BadRequestError('This grade is already published. Use a grade correction instead.');
+    }
 
     const previousValue = {
       finalPercentage: result.finalPercentage,
@@ -817,6 +856,7 @@ export class GradebookService {
     result.letterGrade = newLetterGrade;
     result.gpa = newGpa;
     result.isPassed = isPassed;
+    result.publicationStatus = GradePublicationStatus.DRAFT;
 
     await result.save();
 
@@ -863,6 +903,9 @@ export class GradebookService {
     const result = await GradeResult.findOne({ courseId, batchId, studentId });
     if (!result) {
       throw new NotFoundError('Student grade record not found.');
+    }
+    if (!RELEASED_GRADE_STATUSES.includes(result.publicationStatus)) {
+      throw new BadRequestError('Only published grades can be corrected. Override the draft instead.');
     }
 
     const previousValue = {
@@ -954,8 +997,7 @@ export class GradebookService {
 
     const isPrivileged =
       actorRoles.includes(UserRole.ADMIN) ||
-      actorRoles.includes(UserRole.SUPER_ADMIN) ||
-      actorRoles.includes(UserRole.TEACHER);
+      actorRoles.includes(UserRole.SUPER_ADMIN);
 
     const query: any = { courseId, batchId, studentId };
 
