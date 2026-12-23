@@ -24,7 +24,7 @@ import {
   FileCode,
   ArrowRight,
 } from 'lucide-react';
-import { apiClient } from '../../../lib/api-client';
+import { API_BASE_URL, apiClient } from '../../../lib/api-client';
 import { auth } from '../../../lib/firebase';
 import { useI18n } from '../../../i18n';
 import {
@@ -139,7 +139,7 @@ export default function AdminAuditLogPage() {
         ...(toDate ? { to: toDate } : {}),
       });
 
-      const endpoint = `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api/v1'}/audit-logs/export?${params.toString()}`;
+      const endpoint = `${API_BASE_URL}/audit-logs/export?${params.toString()}`;
       const token = await auth?.currentUser?.getIdToken();
 
       const response = await fetch(endpoint, {

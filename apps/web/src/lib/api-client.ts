@@ -1,8 +1,9 @@
 import { auth } from './firebase';
 import type { ApiSuccessResponse, ApiErrorResponse } from '@eta/types';
 
-const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api/v1';
+export const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api/v1'
+).replace(/\/+$/, '');
 
 export class ApiClientError extends Error {
   public readonly code: string;

@@ -10,6 +10,7 @@ import {
   Terminal,
   RefreshCw,
 } from "lucide-react";
+import { API_BASE_URL } from '../../lib/api-client';
 
 export const ApiStatusCard: React.FC = () => {
   const [activeTab, setActiveTab] = useState<"health" | "contracts" | "env">("health");
@@ -77,7 +78,7 @@ export const ApiStatusCard: React.FC = () => {
               <h3 className="text-sm font-semibold text-white">
                 API Service Gateway (@eta/api)
               </h3>
-              <p className="text-xs text-slate-400">Base URL: http://localhost:5000/api/v1</p>
+              <p className="text-xs text-slate-400">{API_BASE_URL}</p>
             </div>
           </div>
 
