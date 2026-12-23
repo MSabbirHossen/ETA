@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { toUpdateSchema } from './common';
 import { CMSContentStatus } from '@eta/types';
 
 /**
@@ -77,7 +78,7 @@ export const createStatisticSchema = z.object({
   status: z.nativeEnum(CMSContentStatus).default(CMSContentStatus.PUBLISHED),
 });
 
-export const updateStatisticSchema = createStatisticSchema.partial();
+export const updateStatisticSchema = toUpdateSchema(createStatisticSchema);
 
 export const createLeadershipSchema = z.object({
   name: z.string().min(1, 'Name is required').max(150),
@@ -95,7 +96,7 @@ export const createLeadershipSchema = z.object({
   status: z.nativeEnum(CMSContentStatus).default(CMSContentStatus.PUBLISHED),
 });
 
-export const updateLeadershipSchema = createLeadershipSchema.partial();
+export const updateLeadershipSchema = toUpdateSchema(createLeadershipSchema);
 
 export const createTestimonialSchema = z.object({
   name: z.string().min(1, 'Name is required').max(150),
@@ -108,7 +109,7 @@ export const createTestimonialSchema = z.object({
   status: z.nativeEnum(CMSContentStatus).default(CMSContentStatus.PUBLISHED),
 });
 
-export const updateTestimonialSchema = createTestimonialSchema.partial();
+export const updateTestimonialSchema = toUpdateSchema(createTestimonialSchema);
 
 export const createFAQSchema = z.object({
   question: z.string().min(1, 'Question is required').max(300),
@@ -118,4 +119,4 @@ export const createFAQSchema = z.object({
   status: z.nativeEnum(CMSContentStatus).default(CMSContentStatus.PUBLISHED),
 });
 
-export const updateFAQSchema = createFAQSchema.partial();
+export const updateFAQSchema = toUpdateSchema(createFAQSchema);

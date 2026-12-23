@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { toUpdateSchema } from './common';
 import {
   LessonType,
   LessonStatus,
@@ -29,7 +30,7 @@ export const createLessonSchema = z.object({
   visibility: z.nativeEnum(LessonVisibility).default(LessonVisibility.ENROLLMENT_ONLY),
 });
 
-export const updateLessonSchema = createLessonSchema.partial();
+export const updateLessonSchema = toUpdateSchema(createLessonSchema);
 
 export const createMaterialSchema = z.object({
   lessonId: z.string().optional().nullable(),
@@ -46,7 +47,7 @@ export const createMaterialSchema = z.object({
   status: z.nativeEnum(MaterialStatus).default(MaterialStatus.PUBLISHED),
 });
 
-export const updateMaterialSchema = createMaterialSchema.partial();
+export const updateMaterialSchema = toUpdateSchema(createMaterialSchema);
 
 export const classSessionBaseSchema = z.object({
   title: z.string().trim().min(2, 'Title must be at least 2 characters').max(200),
@@ -78,7 +79,7 @@ export const createClassSessionSchema = classSessionBaseSchema.refine(
   },
 );
 
-export const updateClassSessionSchema = classSessionBaseSchema.partial().refine(
+export const updateClassSessionSchema = toUpdateSchema(classSessionBaseSchema).refine(
   (data) => {
     if (data.scheduledStart && data.scheduledEnd) {
       return new Date(data.scheduledEnd).getTime() > new Date(data.scheduledStart).getTime();

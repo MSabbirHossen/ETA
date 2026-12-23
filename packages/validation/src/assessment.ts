@@ -41,7 +41,7 @@ export const createQuestionSchema = z
   })
   .refine(
     (data) => {
-      if (data.type === 'MCQ') {
+      if (data.type === 'MCQ' || data.type === 'MULTIPLE_SELECT') {
         if (!data.options || data.options.length < 2) return false;
         return data.options.some((o) => o.isCorrect === true);
       }
@@ -52,7 +52,7 @@ export const createQuestionSchema = z
     },
     {
       message:
-        'MCQ questions must include at least 2 options with 1 correct option; True/False questions must have a boolean correctAnswer',
+        'Choice questions must include at least 2 options with a correct one; True/False questions must have a boolean correctAnswer',
     }
   );
 

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { toUpdateSchema } from './common';
 import { ContentPublicationStatus } from '@eta/types';
 
 /**
@@ -36,7 +37,7 @@ export const createBlogPostSchema = z.object({
   seoKeywords: z.array(z.string().trim().max(50)).optional(),
 });
 
-export const updateBlogPostSchema = createBlogPostSchema.partial();
+export const updateBlogPostSchema = toUpdateSchema(createBlogPostSchema);
 
 export const createBlogCategorySchema = z.object({
   name: z.string().trim().min(2, 'Name must be at least 2 characters').max(100, 'Name must not exceed 100 characters'),
@@ -46,7 +47,7 @@ export const createBlogCategorySchema = z.object({
   isActive: z.boolean().optional().default(true),
 });
 
-export const updateBlogCategorySchema = createBlogCategorySchema.partial();
+export const updateBlogCategorySchema = toUpdateSchema(createBlogCategorySchema);
 
 export const blogQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),

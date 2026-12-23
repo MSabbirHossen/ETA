@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { toUpdateSchema } from './common';
 import { ContentPublicationStatus, ResourceType, ResourceAccessType } from '@eta/types';
 import { safeUrlSchema, slugSchema } from './blog';
 
@@ -19,7 +20,7 @@ export const createResourceSchema = z.object({
   featured: z.boolean().optional().default(false),
 });
 
-export const updateResourceSchema = createResourceSchema.partial();
+export const updateResourceSchema = toUpdateSchema(createResourceSchema);
 
 export const resourceQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
