@@ -74,6 +74,13 @@ export class TooManyRequestsError extends AppError {
   }
 }
 
+export class PayloadTooLargeError extends AppError {
+  constructor(message = 'Request body is too large') {
+    super(message, 413, 'PAYLOAD_TOO_LARGE');
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+}
+
 export class InternalServerError extends AppError {
   constructor(message = 'Internal server error', code = 'INTERNAL_SERVER_ERROR') {
     super(message, 500, code);

@@ -18,7 +18,7 @@ export function validate(schema: ZodSchema, source: 'body' | 'query' | 'params' 
       next();
     } catch (err) {
       if (err instanceof ZodError) {
-        const errors = err.errors.map((e) => ({
+        const errors = err.issues.map((e) => ({
           field: e.path.join('.'),
           message: e.message,
         }));
@@ -28,6 +28,8 @@ export function validate(schema: ZodSchema, source: 'body' | 'query' | 'params' 
       next(err);
     }
   };
-}export const validateBody = (schema: ZodSchema) => validate(schema, 'body');
+}
+
+export const validateBody = (schema: ZodSchema) => validate(schema, 'body');
 export const validateQuery = (schema: ZodSchema) => validate(schema, 'query');
 export const validateParams = (schema: ZodSchema) => validate(schema, 'params');

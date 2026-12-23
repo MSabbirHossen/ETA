@@ -26,8 +26,12 @@ export async function connectDatabase(): Promise<void> {
     mongoose.set('bufferTimeoutMS', 1000);
   }
 
+  // Use the database named in the connection string, so staging and production can differ
+  const namedInUri = new URL(MONGODB_URI.replace(/^mongodb(\+srv)?:/, 'http:').replace(/,[^/]*/, ''))
+    .pathname.slice(1);
+
   await mongoose.connect(MONGODB_URI, {
-    dbName: NODE_ENV === 'test' ? 'etaDB_test' : 'etaDB',
+    dbName: namedInUri || (NODE_ENV === 'test' ? 'etaDB_test' : 'etaDB'),
     serverSelectionTimeoutMS: 5000,
   });
 }
