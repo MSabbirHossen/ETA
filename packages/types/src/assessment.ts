@@ -146,6 +146,8 @@ export interface IAssessmentAttempt {
   gradingStatus: GradingStatus;
   answers: IAttemptAnswer[];
   questionOrder: string[];
+  /** Only on a student's own attempt: false while marks are being withheld. */
+  resultsReleased?: boolean;
   obtainedMarks?: number;
   totalMarks: number;
   percentage?: number;

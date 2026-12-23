@@ -1,5 +1,6 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { Types } from 'mongoose';
-import {
+import { EnrollmentStatus,
   IQuestion,
   ISafeQuestion,
   IAssessment,
@@ -38,6 +39,8 @@ import {
 import { Course } from '../academic/course.model.js';
 import { Batch } from '../academic/batch.model.js';
 import { Enrollment } from '../academic/enrollment.model.js';
+import { resolveAcademicAccess, scopedIdFilter } from '../../common/academic-access.js';
+import { containsText } from '../../common/text.js';
 
 function toIdString(val: unknown): string {
   if (!val) return '';
@@ -49,6 +52,94 @@ function toIdString(val: unknown): string {
   }
   if ((val as any)._id) return toIdString((val as any)._id);
   return String(val);
+}
+
+/** Statuses in which learners can see an assessment. */
+const RELEASED_STATUSES = ['PUBLISHED', 'LIVE', 'CLOSED'];
+
+/** Orders items by a hash of the seed: unpredictable, but the same every time for one seed. */
+function stableShuffle<T>(items: T[], seed: string, key: (item: T) => string): T[] {
+  const rank = (item: T) => createHash('sha256').update(`${seed}:${key(item)}`).digest('hex');
+  return items
+    .map((item) => ({ item, rank: rank(item) }))
+    .sort((a, b) => a.rank.localeCompare(b.rank))
+    .map(({ item }) => item);
+}
+
+function toPercentage(obtained: number, total: number): number {
+  return total > 0 ? Math.round((obtained / total) * 100) : 0;
+}
+
+/** Whether an answer is right, or `null` when a teacher has to judge it. */
+function checkObjectiveAnswer(question: QuestionDocument, answer: IAttemptAnswerLike): boolean | null {
+  const correctIds = (question.options ?? []).filter((o) => o.isCorrect).map((o) => o.id);
+  switch (question.type) {
+    case 'MCQ':
+      return Boolean(answer.selectedOptionId) && correctIds.includes(answer.selectedOptionId!);
+    case 'MULTIPLE_SELECT': {
+      const selected = new Set(answer.selectedOptionIds ?? []);
+      return (
+        correctIds.length > 0 &&
+        selected.size === correctIds.length &&
+        correctIds.every((id) => selected.has(id))
+      );
+    }
+    case 'TRUE_FALSE':
+      return (
+        typeof answer.booleanAnswer === 'boolean' &&
+        String(answer.booleanAnswer) === String(question.correctAnswer)
+      );
+    default:
+      return null;
+  }
+}
+
+interface IAttemptAnswerLike {
+  selectedOptionId?: string;
+  selectedOptionIds?: string[];
+  booleanAnswer?: boolean;
+}
+
+/** Applies the assessment's result release policy. */
+function areResultsReleased(
+  attempt: AssessmentAttemptDocument,
+  assessment: AssessmentDocument | null
+): boolean {
+  if (attempt.gradingStatus === 'PENDING') return false;
+  switch (assessment?.resultReleasePolicy) {
+    case 'AFTER_CLOSE':
+      return Date.now() > new Date(assessment.closesAt ?? assessment.dueAt).getTime();
+    case 'MANUAL':
+      return Boolean(attempt.reviewedAt);
+    default:
+      return true;
+  }
+}
+
+/** The student's own view of an attempt, with marks removed until they are released. */
+function toStudentAttempt(
+  attempt: AssessmentAttemptDocument,
+  assessment: AssessmentDocument | null
+): IAssessmentAttempt {
+  const dto = toIAssessmentAttempt(attempt);
+  if (areResultsReleased(attempt, assessment)) return { ...dto, resultsReleased: true };
+  return {
+    ...dto,
+    resultsReleased: false,
+    obtainedMarks: undefined,
+    percentage: undefined,
+    isPassed: undefined,
+    feedback: undefined,
+    answers: dto.answers.map(
+      ({ questionId, selectedOptionId, selectedOptionIds, booleanAnswer, textAnswer }) => ({
+        questionId,
+        selectedOptionId,
+        selectedOptionIds,
+        booleanAnswer,
+        textAnswer,
+      })
+    ),
+  };
 }
 
 export class AssessmentService {
@@ -174,14 +265,14 @@ export class AssessmentService {
     else query.status = { $ne: 'ARCHIVED' };
 
     if (filter.search) {
-      query.prompt = { $regex: filter.search, $options: 'i' };
+      query.prompt = containsText(filter.search);
     }
 
     if (!actorRoles.includes(UserRole.ADMIN) && !actorRoles.includes(UserRole.SUPER_ADMIN)) {
-      if (!filter.courseId) {
-        const assignedCourses = await Course.find({ teacherIds: new Types.ObjectId(actorId) });
-        query.courseId = { $in: assignedCourses.map((c: any) => c._id) };
-      }
+      const assignedCourses = await Course.find({ teacherIds: new Types.ObjectId(actorId) });
+      const assignedIds = assignedCourses.map((c: any) => String(c._id));
+      // Questions carry the answers, so asking for another course's bank returns nothing
+      query.courseId = scopedIdFilter(filter.courseId, assignedIds);
     }
 
     const questions = await QuestionModel.find(query).sort({ createdAt: -1 });
@@ -240,7 +331,7 @@ export class AssessmentService {
       lessonId: dto.lessonId ? new Types.ObjectId(dto.lessonId) : undefined,
       createdBy: new Types.ObjectId(actorId),
       questions: configuredQuestions,
-      totalMarks: dto.totalMarks || computedTotalMarks,
+      totalMarks: computedTotalMarks,
       opensAt: new Date(dto.opensAt),
       dueAt: new Date(dto.dueAt),
       closesAt: dto.closesAt ? new Date(dto.closesAt) : undefined,
@@ -269,6 +360,9 @@ export class AssessmentService {
     );
 
     if (dto.questions) {
+      if (await AssessmentAttemptModel.exists({ assessmentId: assessment._id })) {
+        throw new BadRequestError('Questions cannot change after students have started this assessment');
+      }
       const questionIds = dto.questions.map((q) => new Types.ObjectId(q.questionId));
       const existingQuestions = await QuestionModel.find({ _id: { $in: questionIds } });
       const questionMap = new Map(existingQuestions.map((q) => [q._id.toString(), q]));
@@ -283,7 +377,7 @@ export class AssessmentService {
           order: q.order !== undefined ? q.order : idx + 1,
         };
       });
-      assessment.totalMarks = dto.totalMarks || computedTotalMarks;
+      assessment.totalMarks = computedTotalMarks;
     }
 
     if (dto.title) assessment.title = dto.title;
@@ -339,24 +433,20 @@ export class AssessmentService {
 
   async listAssessments(
     actorId: string,
-    actorRoles: UserRole[],
+    activeRole: UserRole,
     query: { courseId?: string; batchId?: string; status?: string }
   ): Promise<IAssessment[]> {
-    const isStudent = actorRoles.includes(UserRole.STUDENT);
     const filter: Record<string, unknown> = {};
-
     if (query.courseId) filter.courseId = new Types.ObjectId(query.courseId);
-    if (query.batchId) filter.batchId = new Types.ObjectId(query.batchId);
-    if (query.status) filter.status = query.status;
 
-    if (isStudent) {
-      const enrollments = await Enrollment.find({
-        studentId: new Types.ObjectId(actorId),
-        status: 'ACTIVE',
-      });
-      const enrolledBatchIds = enrollments.map((e: any) => e.batchId);
-      filter.batchId = { $in: enrolledBatchIds };
-      filter.status = { $in: ['PUBLISHED', 'LIVE', 'CLOSED'] };
+    const access = await resolveAcademicAccess(actorId, activeRole);
+    if (!access.unrestricted) filter.batchId = scopedIdFilter(query.batchId, access.batchIds);
+    else if (query.batchId) filter.batchId = new Types.ObjectId(query.batchId);
+
+    if (access.unrestricted || activeRole === UserRole.TEACHER) {
+      if (query.status) filter.status = query.status;
+    } else {
+      filter.status = { $in: RELEASED_STATUSES };
     }
 
     const assessments = await AssessmentModel.find(filter).sort({ dueAt: 1 });
@@ -365,7 +455,7 @@ export class AssessmentService {
 
   async getAssessmentById(
     actorId: string,
-    actorRoles: UserRole[],
+    activeRole: UserRole,
     assessmentId: string
   ): Promise<IAssessment> {
     const assessment = await AssessmentModel.findById(assessmentId);
@@ -373,16 +463,12 @@ export class AssessmentService {
       throw new NotFoundError('Assessment not found');
     }
 
-    if (actorRoles.includes(UserRole.STUDENT)) {
-      const enrollment = await Enrollment.findOne({
-        studentId: new Types.ObjectId(actorId),
-        batchId: assessment.batchId,
-        status: 'ACTIVE',
-      });
-      if (!enrollment) {
-        throw new ForbiddenError('Forbidden: You are not enrolled in this assessment cohort');
+    const access = await resolveAcademicAccess(actorId, activeRole);
+    if (!access.unrestricted) {
+      if (!access.batchIds.includes(assessment.batchId.toString())) {
+        throw new ForbiddenError('You are not enrolled in the batch for this assessment');
       }
-      if (assessment.status === 'DRAFT') {
+      if (activeRole !== UserRole.TEACHER && !RELEASED_STATUSES.includes(assessment.status)) {
         throw new ForbiddenError('Assessment is not available');
       }
     }
@@ -406,13 +492,13 @@ export class AssessmentService {
     const enrollment = await Enrollment.findOne({
       studentId: new Types.ObjectId(studentId),
       batchId: assessment.batchId,
-      status: 'ACTIVE',
+      status: EnrollmentStatus.ACTIVE,
     });
     if (!enrollment) {
       throw new ForbiddenError('Forbidden: You are not enrolled in this assessment cohort');
     }
 
-    if (assessment.status === 'DRAFT' || assessment.status === 'ARCHIVED') {
+    if (assessment.status !== 'PUBLISHED' && assessment.status !== 'LIVE') {
       throw new BadRequestError('Assessment is not open for attempts');
     }
 
@@ -420,7 +506,8 @@ export class AssessmentService {
     if (now < assessment.opensAt) {
       throw new BadRequestError('Assessment has not opened yet');
     }
-    if (assessment.closesAt && now > assessment.closesAt) {
+    const closesAt = assessment.closesAt ?? assessment.dueAt;
+    if (closesAt && now > closesAt) {
       throw new BadRequestError('Assessment has closed');
     }
 
@@ -446,12 +533,12 @@ export class AssessmentService {
     const attemptNumber = terminalAttempts.length + 1;
 
     const durationMs = assessment.durationMinutes * 60 * 1000;
-    const hardCloseTime = assessment.closesAt ? assessment.closesAt.getTime() : Infinity;
+    const hardCloseTime = closesAt ? closesAt.getTime() : Infinity;
     const expiresAt = new Date(Math.min(now.getTime() + durationMs, hardCloseTime));
 
     let questionIds = assessment.questions.map((q) => q.questionId.toString());
     if (assessment.shuffleQuestions) {
-      questionIds = [...questionIds].sort(() => Math.random() - 0.5);
+      questionIds = stableShuffle(questionIds, randomUUID(), (id) => id);
     }
 
     const newAttempt = await AssessmentAttemptModel.create({
@@ -513,11 +600,18 @@ export class AssessmentService {
       });
     }
 
-    attempt.answers = Array.from(existingAnswerMap.values());
-    await attempt.save();
+    const answers = Array.from(existingAnswerMap.values());
+    // Only while still in progress: a late autosave must not overwrite a graded attempt
+    const saved = await AssessmentAttemptModel.updateOne(
+      { _id: attempt._id, status: 'IN_PROGRESS' },
+      { $set: { answers } }
+    );
+    if (saved.matchedCount === 0) {
+      throw new BadRequestError('Cannot save answers on an inactive or submitted attempt');
+    }
 
     return {
-      savedCount: attempt.answers.length,
+      savedCount: answers.length,
       expiresAt: attempt.expiresAt,
     };
   }
@@ -541,8 +635,8 @@ export class AssessmentService {
     attempt.submittedAt = now;
     attempt.status = isTimeout ? 'AUTO_SUBMITTED' : 'SUBMITTED';
 
-    await this.gradeAttempt(attempt);
-    return toIAssessmentAttempt(attempt);
+    const assessment = await this.gradeAttempt(attempt);
+    return toStudentAttempt(attempt, assessment);
   }
 
   private async autoSubmitAttempt(attempt: AssessmentAttemptDocument): Promise<void> {
@@ -551,13 +645,19 @@ export class AssessmentService {
     await this.gradeAttempt(attempt);
   }
 
-  private async gradeAttempt(attempt: AssessmentAttemptDocument): Promise<void> {
+  private async gradeAttempt(
+    attempt: AssessmentAttemptDocument
+  ): Promise<AssessmentDocument | null> {
     const assessment = await AssessmentModel.findById(attempt.assessmentId);
-    if (!assessment) return;
+    if (!assessment) return null;
 
     const questionIds = attempt.questionOrder.map((id) => new Types.ObjectId(id));
     const questions = await QuestionModel.find({ _id: { $in: questionIds } });
     const questionMap = new Map(questions.map((q) => [toIdString(q._id || q), q]));
+    // A question can be worth a different amount in each assessment
+    const configuredMarks = new Map(
+      assessment.questions.map((q) => [toIdString(q.questionId), q.marks])
+    );
 
     let obtainedMarks = 0;
     let hasSubjective = questions.some((q) => q.type === 'SHORT_ANSWER' || q.type === 'ESSAY');
@@ -567,31 +667,16 @@ export class AssessmentService {
       const q = questionMap.get(ansKey);
       if (!q) continue;
 
-      if (q.type === 'MCQ') {
-        const correctOpt = q.options?.find((o) => o.isCorrect);
-        if (correctOpt && ans.selectedOptionId === correctOpt.id) {
-          ans.obtainedMarks = q.marks;
-          ans.isCorrect = true;
-          obtainedMarks += q.marks;
-        } else {
-          ans.obtainedMarks = 0;
-          ans.isCorrect = false;
-        }
-        ans.isAutoGraded = true;
-      } else if (q.type === 'TRUE_FALSE') {
-        if (ans.booleanAnswer === q.correctAnswer) {
-          ans.obtainedMarks = q.marks;
-          ans.isCorrect = true;
-          obtainedMarks += q.marks;
-        } else {
-          ans.obtainedMarks = 0;
-          ans.isCorrect = false;
-        }
-        ans.isAutoGraded = true;
-      } else {
+      const isCorrect = checkObjectiveAnswer(q, ans);
+      if (isCorrect === null) {
         hasSubjective = true;
         ans.isAutoGraded = false;
+        continue;
       }
+      ans.isAutoGraded = true;
+      ans.isCorrect = isCorrect;
+      ans.obtainedMarks = isCorrect ? (configuredMarks.get(ansKey) ?? q.marks) : 0;
+      obtainedMarks += ans.obtainedMarks;
     }
 
     attempt.timeUsedSeconds = Math.max(
@@ -609,11 +694,37 @@ export class AssessmentService {
       attempt.gradingStatus = 'AUTO_GRADED';
       attempt.status = isAutoSubmitted ? 'AUTO_SUBMITTED' : 'GRADED';
       attempt.obtainedMarks = obtainedMarks;
-      attempt.percentage = Math.round((obtainedMarks / attempt.totalMarks) * 100);
+      attempt.percentage = toPercentage(obtainedMarks, attempt.totalMarks);
       attempt.isPassed = attempt.percentage >= assessment.passMark;
     }
 
     await attempt.save();
+    return assessment;
+  }
+
+  /** Closes attempts whose time ran out while the student was away. Returns how many. */
+  async finalizeExpiredAttempts(filter: Record<string, unknown> = {}): Promise<number> {
+    const expired = await AssessmentAttemptModel.find({
+      ...filter,
+      status: 'IN_PROGRESS',
+      expiresAt: { $lt: new Date() },
+    }).limit(500);
+    for (const attempt of expired) await this.autoSubmitAttempt(attempt);
+    return expired.length;
+  }
+
+  /** Publishes assessments whose scheduled opening time has arrived. */
+  async publishScheduledAssessments(): Promise<number> {
+    const due = await AssessmentModel.find({ status: 'SCHEDULED', opensAt: { $lte: new Date() } });
+    for (const assessment of due) {
+      assessment.status = 'PUBLISHED';
+      await assessment.save();
+      await NotificationDispatcher.dispatchAssessmentPublished(
+        toIAssessment(assessment),
+        assessment.batchId.toString()
+      );
+    }
+    return due.length;
   }
 
   async reviewAttempt(
@@ -639,7 +750,18 @@ export class AssessmentService {
       assessment.batchId.toString()
     );
 
+    if (attempt.status === 'IN_PROGRESS') {
+      throw new BadRequestError('This attempt is still in progress');
+    }
+
     const reviewMap = new Map(dto.reviews.map((r) => [r.questionId, r]));
+    const maxMarks = new Map(assessment.questions.map((q) => [toIdString(q.questionId), q.marks]));
+    for (const review of dto.reviews) {
+      const max = maxMarks.get(review.questionId);
+      if (max !== undefined && review.obtainedMarks > max) {
+        throw new BadRequestError(`Marks cannot exceed ${max} for this question`);
+      }
+    }
 
     let totalScore = 0;
     for (const ans of attempt.answers) {
@@ -653,7 +775,7 @@ export class AssessmentService {
     }
 
     attempt.obtainedMarks = totalScore;
-    attempt.percentage = Math.round((totalScore / attempt.totalMarks) * 100);
+    attempt.percentage = toPercentage(totalScore, attempt.totalMarks);
     attempt.isPassed = attempt.percentage >= assessment.passMark;
     attempt.gradingStatus = 'MANUALLY_GRADED';
     attempt.status = 'GRADED';
@@ -679,7 +801,8 @@ export class AssessmentService {
       await this.autoSubmitAttempt(attempt);
     }
 
-    return toIAssessmentAttempt(attempt);
+    const assessment = await AssessmentModel.findById(attempt.assessmentId);
+    return toStudentAttempt(attempt, assessment);
   }
 
   async listAssessmentAttempts(
@@ -698,6 +821,8 @@ export class AssessmentService {
       assessment.courseId.toString(),
       assessment.batchId.toString()
     );
+
+    await this.finalizeExpiredAttempts({ assessmentId: new Types.ObjectId(assessmentId) });
 
     const attempts = await AssessmentAttemptModel.find({
       assessmentId: new Types.ObjectId(assessmentId),
@@ -720,7 +845,8 @@ export class AssessmentService {
         if (!qDoc) return null;
         const safe = toISafeQuestion(qDoc);
         if (assessment.shuffleOptions && safe.options) {
-          safe.options = [...safe.options].sort(() => Math.random() - 0.5);
+          // Seeded by the attempt, so options keep their order when the page reloads
+          safe.options = stableShuffle(safe.options, `${attempt._id}:${qId}`, (option) => option.id);
         }
         return safe;
       })
