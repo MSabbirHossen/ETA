@@ -33,7 +33,7 @@ describe('Super Admin Bootstrap Security — PRD §103, §104', () => {
     }));
 
     const result = await authService.syncUser(
-      { uid: 'uid-bootstrap', email: 'admin@eta.academy' },
+      { uid: 'uid-bootstrap', email: 'admin@eta.academy', emailVerified: true },
       { name: 'Lead Admin' },
     );
 
@@ -45,6 +45,38 @@ describe('Super Admin Bootstrap Security — PRD §103, §104', () => {
       }),
     );
     expect(result.user.roles).toContain(UserRole.SUPER_ADMIN);
+  });
+
+  it('does NOT assign SUPER_ADMIN when the bootstrap email is not verified', async () => {
+    vi.spyOn(User, 'findOne').mockResolvedValue(null);
+    const createSpy = vi.spyOn(User, 'create').mockResolvedValue({
+      _id: 'user-unverified',
+      email: 'admin@eta.academy',
+      roles: [UserRole.VISITOR],
+      activeRole: UserRole.VISITOR,
+      status: 'active',
+    } as any);
+
+    await authService.syncUser(
+      { uid: 'uid-attacker', email: 'admin@eta.academy', emailVerified: false },
+      { name: 'Attacker' },
+    );
+
+    const created = createSpy.mock.calls.at(-1)![0] as any;
+    expect(created.roles).not.toContain(UserRole.SUPER_ADMIN);
+  });
+
+  it('refuses to take over an existing account with an unverified email', async () => {
+    vi.spyOn(User, 'findOne')
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ _id: 'victim', email: 'victim@example.com' } as any);
+
+    await expect(
+      authService.syncUser(
+        { uid: 'uid-attacker', email: 'victim@example.com', emailVerified: false },
+        {},
+      ),
+    ).rejects.toThrow('Verify your email address');
   });
 
   it('does NOT assign SUPER_ADMIN to a different email address', async () => {

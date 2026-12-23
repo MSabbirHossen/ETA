@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 import { User, toIUser, type UserDocument } from '../users/user.model.js';
 import { UserRole, UserStatus, type SyncUserDto, type AuthMeResponseData } from '@eta/types';
 import { getPermissionsForRole } from '@eta/config';
-import { ValidationError, UnauthorizedError } from '../../common/errors.js';
+import { ForbiddenError, ValidationError, UnauthorizedError } from '../../common/errors.js';
 import { getEnv } from '../../config/env.js';
 import type { AuthContext } from '../../types/express.d.js';
 import { toValidObjectId } from '@eta/utils';
@@ -20,12 +20,15 @@ export class AuthService {
     }
 
     const { uid, email } = authContext;
+    const emailVerified = authContext.emailVerified === true;
     if (!email) {
       throw new ValidationError([{ field: 'email', message: 'Email address is required from identity provider' }]);
     }
 
     const env = getEnv();
+    // Anyone can sign up with any address, so only a verified one proves who this is.
     const isBootstrapSuperAdmin = Boolean(
+      emailVerified &&
       env.SUPER_ADMIN_BOOTSTRAP_EMAIL &&
       email.toLowerCase() === env.SUPER_ADMIN_BOOTSTRAP_EMAIL.toLowerCase()
     );
@@ -63,8 +66,14 @@ export class AuthService {
       // Check if user with same email exists with different UID (prevent duplicate email collision)
       const existingByEmail = await User.findOne({ email: email.toLowerCase() });
       if (existingByEmail) {
-        // Link existing email to new Firebase UID safely
+        // Taking over an existing account requires proof of owning the address
+        if (!emailVerified) {
+          throw new ForbiddenError(
+            'An account with this email already exists. Verify your email address, then sign in again.',
+          );
+        }
         existingByEmail.firebaseUid = uid;
+        existingByEmail.emailVerified = true;
         if (dto.name && !existingByEmail.name) existingByEmail.name = dto.name;
         if (dto.avatarUrl && !existingByEmail.avatarUrl) existingByEmail.avatarUrl = dto.avatarUrl;
         if (isBootstrapSuperAdmin && !existingByEmail.roles.includes(UserRole.SUPER_ADMIN)) {
@@ -84,11 +93,12 @@ export class AuthService {
         user = await User.create({
           firebaseUid: uid,
           email: email.toLowerCase(),
+          emailVerified,
           name: dto.name?.trim() || fallbackName,
           avatarUrl: dto.avatarUrl ?? null,
           roles: initialRoles,
           activeRole: initialActiveRole,
-          status: 'active',
+          status: UserStatus.ACTIVE,
           preferredLanguage: 'en',
           timezone: 'Asia/Riyadh',
         });
@@ -96,6 +106,10 @@ export class AuthService {
     } else {
       // Idempotently update optional profile attributes if provided
       let changed = false;
+      if (user.emailVerified !== emailVerified) {
+        user.emailVerified = emailVerified;
+        changed = true;
+      }
       if (dto.name && dto.name.trim() !== user.name) {
         user.name = dto.name.trim();
         changed = true;

@@ -12,6 +12,7 @@ import { NotFoundError, ForbiddenError, ValidationError } from '../../common/err
 import { calculatePaginationMeta } from '@eta/utils';
 import { AuditService } from '../audit/audit.service.js';
 import { AuditAction, AuditCategory, AuditSeverity, AuditResult, AuditActorType } from '@eta/types';
+import { containsText } from '../../common/text.js';
 
 export class UserService {
   /**
@@ -161,8 +162,8 @@ export class UserService {
     if (query.role) filter.roles = query.role;
     if (query.status) filter.status = query.status;
     if (query.search) {
-      const regex = new RegExp(query.search.trim(), 'i');
-      filter.$or = [{ name: regex }, { email: regex }];
+      const match = containsText(query.search);
+      filter.$or = [{ name: match }, { email: match }];
     }
 
     const [items, total] = await Promise.all([
