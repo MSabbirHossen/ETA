@@ -41,7 +41,7 @@ export interface ISubjectPerformance {
 export interface IStudentAnalyticsSummary {
   courseCompletion: number; // Percentage 0 - 100
   assessmentScore: number | null; // Overall average graded percentage or null if none
-  attendanceRate: number; // Canonical Phase 4C attendance rate
+  attendanceRate: number | null; // Canonical Phase 4C attendance rate
   learningStreak: number; // Consecutive active days
   totalEnrolledCourses: number;
   completedCourses: number;
@@ -70,7 +70,7 @@ export interface IStrugglingStudent {
   courseTitle: string;
   batchId: string;
   batchName: string;
-  attendanceRate: number;
+  attendanceRate: number | null;
   assessmentAverage: number | null;
   missingAssignmentsCount: number;
   reasons: string[];
@@ -88,8 +88,8 @@ export interface IUngradedWorkItem {
 }
 
 export interface ITeacherAnalyticsSummary {
-  classAttendanceRate: number; // Average attendance rate across teacher's classes
-  assignmentCompletionRate: number; // Submissions / eligible enrollments
+  classAttendanceRate: number | null; // Average attendance rate across teacher's classes
+  assignmentCompletionRate: number | null; // Submissions / eligible enrollments
   averageQuizResult: number | null; // Graded assessment average %
   averageStudentProgress: number; // Average course progress %
   totalAssignedCourses: number;
@@ -104,8 +104,8 @@ export interface ITeacherBatchBreakdown {
   batchName: string;
   courseTitle: string;
   studentCount: number;
-  attendanceRate: number;
-  assignmentCompletionRate: number;
+  attendanceRate: number | null;
+  assignmentCompletionRate: number | null;
 }
 
 export interface ITeacherAnalytics {
@@ -136,7 +136,7 @@ export interface IAdminAnalyticsSummary {
   totalEnrollments: number;
   activeEnrollments: number;
   courseCompletionRate: number; // Completed enrollments / total enrollments
-  overallAttendanceRate: number; // Institution-wide average attendance rate
+  overallAttendanceRate: number | null; // Institution-wide average attendance rate
   averageAssessmentScore: number | null; // Institutional quiz/exam average %
   assessmentPassRate: number | null; // Passed attempts / total graded attempts %
   certificatesIssued: number; // Active issued credentials

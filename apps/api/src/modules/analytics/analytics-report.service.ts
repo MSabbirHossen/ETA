@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import {
+import { AssignmentStatus, GradePublicationStatus,
   ReportType,
   AttendanceStatus,
   SubmissionStatus,
@@ -210,7 +210,7 @@ export class AnalyticsReportService {
     batchId?: mongoose.Types.ObjectId,
     actor?: { name?: string }
   ): Promise<IReportResult> {
-    const q: Record<string, any> = { publicationStatus: 'published' };
+    const q: Record<string, any> = { publicationStatus: { $in: [GradePublicationStatus.PUBLISHED, GradePublicationStatus.CORRECTED] } };
     if (courseId) q.courseId = courseId;
     if (batchId) q.batchId = batchId;
     if (from || to) {
@@ -234,7 +234,7 @@ export class AnalyticsReportService {
       batchName: d.batchId?.batchName || 'N/A',
       finalScore: `${d.finalPercentage ?? d.finalScore}%`,
       letterGrade: d.letterGrade || 'N/A',
-      gradePoint: d.gradePoint ?? 0,
+      gradePoint: d.gpa ?? 0,
       isPassed: d.isPassed ? 'Passed' : 'Failed',
     }));
 
@@ -254,7 +254,7 @@ export class AnalyticsReportService {
     batchId?: mongoose.Types.ObjectId,
     actor?: { name?: string }
   ): Promise<IReportResult> {
-    const q: Record<string, any> = { status: 'PUBLISHED' };
+    const q: Record<string, any> = { status: { $in: ['PUBLISHED', 'LIVE', 'CLOSED'] } };
     if (courseId) q.courseId = courseId;
     if (batchId) q.batchId = batchId;
 
@@ -263,7 +263,7 @@ export class AnalyticsReportService {
 
     const attemptQ: Record<string, any> = {
       assessmentId: { $in: assessIds },
-      status: 'GRADED',
+      gradingStatus: { $in: ['AUTO_GRADED', 'MANUALLY_GRADED'] },
     };
     if (from || to) {
       attemptQ.submittedAt = {};
@@ -290,7 +290,7 @@ export class AnalyticsReportService {
       return {
         assessmentTitle: a.title,
         courseTitle: a.courseId?.title || 'N/A',
-        type: a.type,
+        type: a.assessmentType,
         totalAttempts: aAttempts.length,
         averageScore: `${avg}%`,
         passRate: `${passRate}%`,
@@ -313,7 +313,7 @@ export class AnalyticsReportService {
     batchId?: mongoose.Types.ObjectId,
     actor?: { name?: string }
   ): Promise<IReportResult> {
-    const q: Record<string, any> = { status: 'PUBLISHED' };
+    const q: Record<string, any> = { status: { $in: [AssignmentStatus.PUBLISHED, AssignmentStatus.CLOSED] } };
     if (courseId) q.courseId = courseId;
     if (batchId) q.batchId = batchId;
 
@@ -325,7 +325,6 @@ export class AnalyticsReportService {
 
     const subQ: Record<string, any> = {
       assignmentId: { $in: assignIds },
-      status: { $in: ['SUBMITTED', 'RESUBMITTED', 'GRADED'] },
     };
     if (from || to) {
       subQ.submittedAt = {};
@@ -368,7 +367,7 @@ export class AnalyticsReportService {
     const teachers = await User.find({ roles: UserRole.TEACHER }).select('_id name email').lean();
     const courses = await Course.find().select('teacherIds').lean();
     const batches = await Batch.find().select('teacherIds').lean();
-    const assignments = await Assignment.find().select('createdBy').lean();
+    const assignments = await Assignment.find().select('teacherId').lean();
 
     const columns = ['teacherName', 'teacherEmail', 'coursesCount', 'batchesCount', 'assignmentsCreated'];
     const headers = ['Teacher Name', 'Teacher Email', 'Assigned Courses', 'Assigned Batches', 'Assignments Created'];
@@ -377,7 +376,7 @@ export class AnalyticsReportService {
       const tId = t._id.toString();
       const cCount = courses.filter((c: any) => c.teacherIds?.some((id: any) => id.toString() === tId)).length;
       const bCount = batches.filter((b: any) => b.teacherIds?.some((id: any) => id.toString() === tId)).length;
-      const aCount = assignments.filter((a: any) => a.createdBy?.toString() === tId).length;
+      const aCount = assignments.filter((a: any) => a.teacherId?.toString() === tId).length;
 
       return {
         teacherName: t.name,

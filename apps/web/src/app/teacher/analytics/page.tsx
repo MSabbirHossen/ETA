@@ -118,7 +118,7 @@ export default function TeacherAnalyticsPage() {
                   </div>
                   <div className="mt-3 flex items-baseline gap-2">
                     <span className="text-3xl font-extrabold text-white">
-                      {analytics.summary.classAttendanceRate}%
+                      {analytics.summary.classAttendanceRate === null ? 'No data' : `${analytics.summary.classAttendanceRate}%`}
                     </span>
                   </div>
                   <span className="text-[11px] text-slate-400 mt-2 block">
@@ -251,10 +251,10 @@ export default function TeacherAnalyticsPage() {
                             <td className="px-4 py-3">
                               <span
                                 className={`font-bold ${
-                                  s.attendanceRate < 75 ? 'text-amber-400' : 'text-slate-200'
+                                  s.attendanceRate !== null && s.attendanceRate < 75 ? 'text-amber-400' : 'text-slate-200'
                                 }`}
                               >
-                                {s.attendanceRate}%
+                                {s.attendanceRate === null ? 'No data' : `${s.attendanceRate}%`}
                               </span>
                             </td>
                             <td className="px-4 py-3">
@@ -367,7 +367,7 @@ export default function TeacherAnalyticsPage() {
                           <td className="px-4 py-3 text-slate-400">{b.courseTitle}</td>
                           <td className="px-4 py-3 text-slate-300">{b.studentCount}</td>
                           <td className="px-4 py-3">
-                            <span className="font-bold text-emerald-400">{b.attendanceRate}%</span>
+                            <span className="font-bold text-emerald-400">{b.attendanceRate === null ? 'No data' : `${b.attendanceRate}%`}</span>
                           </td>
                           <td className="px-4 py-3">
                             <span className="font-bold text-indigo-400">{b.assignmentCompletionRate}%</span>

@@ -164,13 +164,13 @@ export default function StudentAnalyticsPage() {
                   </div>
                   <div className="mt-3 flex items-baseline gap-2">
                     <span className="text-3xl font-extrabold text-white">
-                      {analytics.summary.attendanceRate}%
+                      {analytics.summary.attendanceRate === null ? 'No data' : `${analytics.summary.attendanceRate}%`}
                     </span>
                   </div>
                   <div className="mt-2 w-full bg-slate-800 rounded-full h-2 overflow-hidden">
                     <div
                       className="bg-emerald-400 h-2 rounded-full transition-all duration-500"
-                      style={{ width: `${Math.min(100, analytics.summary.attendanceRate)}%` }}
+                      style={{ width: `${Math.min(100, analytics.summary.attendanceRate ?? 0)}%` }}
                     />
                   </div>
                   <span className="text-[11px] text-slate-400 mt-2 block">

@@ -18,7 +18,7 @@ import {
   Download,
   GraduationCap,
 } from 'lucide-react';
-import { apiClient } from '../../../lib/api-client';
+import { API_BASE_URL, apiClient } from '../../../lib/api-client';
 import { auth } from '../../../lib/firebase';
 import {
   UserRole,
@@ -87,7 +87,7 @@ export default function AdminAnalyticsPage() {
         ...(reportTo ? { to: reportTo } : {}),
       });
 
-      const endpoint = `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api/v1'}/reports/export?${queryParams.toString()}`;
+      const endpoint = `${API_BASE_URL}/reports/export?${queryParams.toString()}`;
 
       // Fetch with auth credentials
       const token = await auth?.currentUser?.getIdToken();
@@ -194,7 +194,7 @@ export default function AdminAnalyticsPage() {
                   </div>
                   <div className="mt-3 flex items-baseline gap-2">
                     <span className="text-3xl font-extrabold text-white">
-                      {analytics.summary.overallAttendanceRate}%
+                      {analytics.summary.overallAttendanceRate === null ? 'No data' : `${analytics.summary.overallAttendanceRate}%`}
                     </span>
                   </div>
                   <span className="text-[11px] text-slate-400 mt-2 block">

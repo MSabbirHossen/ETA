@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import type { IStudyPlan, IStudyPlanWeakTopic, IStudyPlanAction } from '@eta/types';
+import { LessonStatus, type IStudyPlan, type IStudyPlanWeakTopic, type IStudyPlanAction } from '@eta/types';
 import type { UserDocument } from '../../users/user.model.js';
 import { StudentAnalyticsService } from '../../analytics/student-analytics.service.js';
 import { Lesson } from '../../learning/lesson.model.js';
@@ -35,7 +35,7 @@ export class StudyPlanService {
     // 1. Authoritative Deterministic Analytics (Phase 14)
     const analytics = await StudentAnalyticsService.getStudentAnalytics(studentId);
 
-    const overallScore = analytics.summary.assessmentScore ?? 75;
+    const overallScore = analytics.summary.assessmentScore;
     const weakTopics: IStudyPlanWeakTopic[] = [];
 
     // Weak-topic detection: 65% benchmark is a pedagogical threshold (PRD §93).
@@ -43,7 +43,7 @@ export class StudyPlanService {
     for (const sp of analytics.subjectPerformance) {
       if (
         sp.totalAssessments > 0 &&
-        (sp.averageScorePercentage < 65 || sp.averageScorePercentage < overallScore - 10)
+        (sp.averageScorePercentage < 65 || (overallScore !== null && sp.averageScorePercentage < overallScore - 10))
       ) {
         weakTopics.push({
           subject: sp.subjectName,
@@ -63,7 +63,7 @@ export class StudyPlanService {
     for (const course of enrolledCourses) {
       const lessons = await Lesson.find({
         courseId: course._id,
-        status: 'PUBLISHED',
+        status: LessonStatus.PUBLISHED,
       })
         .select('_id title order')
         .sort({ order: 1 })

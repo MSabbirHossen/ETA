@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import {
+import { AssignmentStatus,
   EnrollmentStatus,
   AttendanceStatus,
   type IStudentAnalytics,
@@ -63,7 +63,7 @@ export class StudentAnalyticsService {
     // 2. Assessment Scores
     const attemptQuery: Record<string, any> = {
       studentId: studentObjectId,
-      status: 'GRADED',
+      gradingStatus: { $in: ['AUTO_GRADED', 'MANUALLY_GRADED'] },
     };
     if (fromDate || toDate) {
       attemptQuery.submittedAt = {};
@@ -114,11 +114,12 @@ export class StudentAnalyticsService {
     const attendanceRate =
       totalAttendanceSessions > 0
         ? Math.round(((presentCount + lateCount) / totalAttendanceSessions) * 100)
-        : 100;
+        : null;
 
     // 4. Pending Work (Assignments & Upcoming Assessments)
     const assignmentQuery: Record<string, any> = {
-      status: 'PUBLISHED',
+      status: AssignmentStatus.PUBLISHED,
+      publishDate: { $lte: new Date() },
       batchId: { $in: enrolledBatchObjectIds },
     };
     if (courseFilter) assignmentQuery.courseId = courseFilter;
@@ -130,7 +131,7 @@ export class StudentAnalyticsService {
       studentId: studentObjectId,
       assignmentId: { $in: assignmentIds },
     })
-      .select('assignmentId status')
+      .select('assignmentId status submittedAt')
       .lean();
 
     const submittedAssignmentIds = new Set(
@@ -147,7 +148,7 @@ export class StudentAnalyticsService {
 
     // Upcoming assessments in student's batches
     const assessmentQuery: Record<string, any> = {
-      status: 'PUBLISHED',
+      status: { $in: ['PUBLISHED', 'LIVE'] },
       batchId: { $in: enrolledBatchObjectIds },
       dueAt: { $gte: now },
     };

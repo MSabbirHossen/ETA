@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import {
+import { AssignmentStatus, SubmissionStatus,
   EnrollmentStatus,
   AttendanceStatus,
   type ITeacherAnalytics,
@@ -96,19 +96,18 @@ export class TeacherAnalyticsService {
     const classAttendanceRate =
       totalAttendanceCount > 0
         ? Math.round(((presentCount + lateCount) / totalAttendanceCount) * 100)
-        : 100;
+        : null;
 
     // 4. Assignment Completion Rate
     const assignmentQuery: Record<string, any> = {
       batchId: { $in: targetBatchIds },
-      status: 'PUBLISHED',
+      status: { $in: [AssignmentStatus.PUBLISHED, AssignmentStatus.CLOSED] },
     };
     const publishedAssignments = await Assignment.find(assignmentQuery).select('_id title batchId dueDate').lean();
     const assignmentIds = publishedAssignments.map((a) => a._id);
 
     const submissions = await AssignmentSubmission.find({
       assignmentId: { $in: assignmentIds },
-      status: { $in: ['SUBMITTED', 'RESUBMITTED', 'GRADED'] },
     }).lean();
 
     // Denominator = total published assignments * students enrolled per batch
@@ -123,7 +122,7 @@ export class TeacherAnalyticsService {
     const assignmentCompletionRate =
       totalEligiblePairs > 0
         ? Math.min(100, Math.round((submissions.length / totalEligiblePairs) * 100))
-        : 100;
+        : null;
 
     // 5. Average Quiz Result
     const assessmentQuery: Record<string, any> = {
@@ -134,7 +133,7 @@ export class TeacherAnalyticsService {
 
     const gradedAttempts = await AssessmentAttemptModel.find({
       assessmentId: { $in: assessmentIds },
-      status: 'GRADED',
+      gradingStatus: { $in: ['AUTO_GRADED', 'MANUALLY_GRADED'] },
     }).lean();
 
     let quizScoreSum = 0;
@@ -147,7 +146,7 @@ export class TeacherAnalyticsService {
     // 6. Ungraded Work
     const pendingSubmissions = await AssignmentSubmission.find({
       assignmentId: { $in: assignmentIds },
-      status: { $in: ['submitted', 'under_review', 'resubmission_requested'] },
+      status: { $in: [SubmissionStatus.SUBMITTED, SubmissionStatus.LATE, SubmissionStatus.UNDER_REVIEW] },
     })
       .populate('studentId', 'name')
       .populate('assignmentId', 'title courseId batchId')
@@ -156,7 +155,7 @@ export class TeacherAnalyticsService {
     const pendingAttempts = await AssessmentAttemptModel.find({
       assessmentId: { $in: assessmentIds },
       gradingStatus: 'PENDING',
-      status: { $in: ['SUBMITTED', 'AUTO_SUBMITTED'] },
+      status: { $in: ['SUBMITTED', 'AUTO_SUBMITTED', 'UNDER_REVIEW'] },
     })
       .populate('studentId', 'name')
       .populate('assessmentId', 'title')
@@ -239,8 +238,8 @@ export class TeacherAnalyticsService {
       // A. Attendance Check
       const attData = studentAttendanceMap[sId];
       const studentAttendanceRate =
-        attData && attData.total > 0 ? Math.round((attData.present / attData.total) * 100) : 100;
-      if (attData && attData.total >= 2 && studentAttendanceRate < 75) {
+        attData && attData.total > 0 ? Math.round((attData.present / attData.total) * 100) : null;
+      if (attData && attData.total >= 2 && studentAttendanceRate !== null && studentAttendanceRate < 75) {
         reasons.push(`Attendance rate is ${studentAttendanceRate}% (below 75% requirement)`);
       }
 
@@ -298,7 +297,7 @@ export class TeacherAnalyticsService {
       for (const r of bRecords) {
         if (r.status === AttendanceStatus.PRESENT || r.status === AttendanceStatus.LATE) bPresent++;
       }
-      const bAttRate = bRecords.length > 0 ? Math.round((bPresent / bRecords.length) * 100) : 100;
+      const bAttRate = bRecords.length > 0 ? Math.round((bPresent / bRecords.length) * 100) : null;
 
       const course = assignedCourses.find((c) => c._id.toString() === (b as any).courseId?.toString());
       batchBreakdown.push({
