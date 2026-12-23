@@ -1,5 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
-import {
+import { EnrollmentStatus, UserStatus,
   NotificationType,
   NotificationCategory,
   NotificationPriority,
@@ -20,6 +21,8 @@ import { User } from '../users/user.model.js';
 import { Enrollment } from '../academic/enrollment.model.js';
 import { GuardianLink } from '../users/guardian-link.model.js';
 import { EmailService } from './email/email.service.js';
+import { getSiteUrl } from '../../config/env.js';
+import { escapeHtml } from '../../common/text.js';
 
 export interface DispatchNotificationOptions {
   recipientUserIds: string[];
@@ -48,8 +51,12 @@ export class NotificationDispatcher {
     const priority = options.priority ?? NotificationPriority.NORMAL;
     const now = new Date();
 
+    // Without a source there is nothing to deduplicate on, so every event is its own
+    const eventKey = options.sourceId || randomUUID();
+    const idempotencyKeyFor = (userId: string) => `${userId}:${options.type}:${eventKey}`;
+
     const notificationsToInsert = uniqueUserIds.map((userId) => {
-      const idempotencyKey = `${userId}:${options.type}:${options.sourceId || 'global'}`;
+      const idempotencyKey = idempotencyKeyFor(userId);
       return {
         userId: new mongoose.Types.ObjectId(userId),
         type: options.type,
@@ -68,19 +75,29 @@ export class NotificationDispatcher {
       };
     });
 
+    let emailUserIds = uniqueUserIds;
     try {
       // Bulk insert with ordered: false to gracefully ignore duplicate keys on re-dispatched events
       await Notification.insertMany(notificationsToInsert, { ordered: false });
     } catch (err: any) {
       // If error is duplicate key error (11000), ignore harmless duplicates
-      if (err?.code !== 11000 && !err?.writeErrors) {
+      if (err?.code === 11000 || err?.writeErrors) {
+        // People who already had this notification were already emailed
+        emailUserIds = (err.insertedDocs ?? []).map((doc: any) => doc.userId.toString());
+      } else {
         console.error('[NotificationDispatcher] Error bulk inserting notifications:', err?.message || err);
       }
     }
 
     // Side-effect: optional email dispatch for important/urgent notifications
     if (options.sendEmail) {
-      this.triggerEmailDeliveries(uniqueUserIds, options.title, options.body).catch((err) => {
+      this.triggerEmailDeliveries(
+        emailUserIds,
+        options.title,
+        options.body,
+        options.actionUrl,
+        idempotencyKeyFor,
+      ).catch((err) => {
         console.error('[NotificationDispatcher] Background email delivery failure:', err?.message || err);
       });
     }
@@ -92,26 +109,38 @@ export class NotificationDispatcher {
     userIds: string[],
     subject: string,
     body: string,
+    actionUrl: string | undefined,
+    idempotencyKeyFor: (userId: string) => string,
   ): Promise<void> {
     const users = await User.find({ _id: { $in: userIds.map((id) => new mongoose.Types.ObjectId(id)) } })
       .select('email name')
       .lean();
 
-    for (const user of users) {
-      if (!user.email) continue;
-      const html = `<div style="font-family:sans-serif;padding:16px;">
-        <h2>Exploratory Training Academy</h2>
-        <h3>${subject}</h3>
-        <p>${body}</p>
-        <p style="margin-top:24px;font-size:12px;color:#666;">This is an automated notification from ETA.</p>
-      </div>`;
+    const link = actionUrl ? `${getSiteUrl()}${actionUrl}` : getSiteUrl();
+    const html = `<div style="font-family:Arial,sans-serif;max-width:560px;padding:16px;color:#071b3b">
+<h2 style="font-size:18px">${escapeHtml(subject)}</h2>
+<p style="line-height:1.6">${escapeHtml(body)}</p>
+<p><a href="${escapeHtml(link)}" style="color:#0752b5">Open in ETA</a></p>
+<p style="margin-top:24px;font-size:12px;color:#546478">Exploratory Training Academy</p>
+</div>`;
 
-      await EmailService.send({
-        to: user.email,
-        subject: `[ETA] ${subject}`,
-        html,
-        text: body,
-      });
+    // Small groups keep one slow mailbox from delaying everyone else
+    const recipients = users.filter((user) => user.email);
+    for (let start = 0; start < recipients.length; start += 10) {
+      await Promise.all(
+        recipients.slice(start, start + 10).map(async (user) => {
+          const result = await EmailService.send({
+            to: user.email,
+            subject: `[ETA] ${subject.replace(/[\r\n]+/g, ' ')}`,
+            html,
+            text: `${body}\n\n${link}`,
+          });
+          await Notification.updateOne(
+            { idempotencyKey: idempotencyKeyFor(user._id.toString()) },
+            { $set: { emailStatus: result.success ? EmailDeliveryStatus.SENT : EmailDeliveryStatus.FAILED } },
+          );
+        }),
+      );
     }
   }
 
@@ -123,7 +152,7 @@ export class NotificationDispatcher {
     try {
       const query = Enrollment.find({
         batchId: new mongoose.Types.ObjectId(batchId),
-        status: 'active',
+        status: EnrollmentStatus.ACTIVE,
       });
       const enrollments = typeof (query as any)?.select === 'function'
         ? typeof (query as any).select('studentId')?.lean === 'function'
@@ -355,7 +384,8 @@ export class NotificationDispatcher {
       body: `Your admission application status has been updated to ${application.status}.`,
       priority: NotificationPriority.IMPORTANT,
       sourceType: 'AdmissionApplication',
-      sourceId: application._id,
+      // Each status change is its own event
+      sourceId: `${application._id}:${application.status}`,
       actionUrl: '/admissions/my-applications',
       sendEmail: true,
     });
@@ -392,29 +422,29 @@ export class NotificationDispatcher {
     switch (announcement.audience.audienceType) {
       case AnnouncementAudience.PUBLIC:
       case AnnouncementAudience.ALL: {
-        const users = await User.find({ status: 'active' }).select('_id').lean();
+        const users = await User.find({ status: UserStatus.ACTIVE }).select('_id').lean();
         recipientUserIds = users.map((u) => u._id.toString());
         break;
       }
       case AnnouncementAudience.STUDENTS: {
-        const users = await User.find({ roles: UserRole.STUDENT, status: 'active' }).select('_id').lean();
+        const users = await User.find({ roles: UserRole.STUDENT, status: UserStatus.ACTIVE }).select('_id').lean();
         recipientUserIds = users.map((u) => u._id.toString());
         break;
       }
       case AnnouncementAudience.TEACHERS: {
-        const users = await User.find({ roles: UserRole.TEACHER, status: 'active' }).select('_id').lean();
+        const users = await User.find({ roles: UserRole.TEACHER, status: UserStatus.ACTIVE }).select('_id').lean();
         recipientUserIds = users.map((u) => u._id.toString());
         break;
       }
       case AnnouncementAudience.GUARDIANS: {
-        const users = await User.find({ roles: UserRole.GUARDIAN, status: 'active' }).select('_id').lean();
+        const users = await User.find({ roles: UserRole.GUARDIAN, status: UserStatus.ACTIVE }).select('_id').lean();
         recipientUserIds = users.map((u) => u._id.toString());
         break;
       }
       case AnnouncementAudience.ADMINS: {
         const users = await User.find({
           roles: { $in: [UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.STAFF] },
-          status: 'active',
+          status: UserStatus.ACTIVE,
         })
           .select('_id')
           .lean();
@@ -431,7 +461,7 @@ export class NotificationDispatcher {
         if (announcement.audience.targetCourseId) {
           const enrollments = await Enrollment.find({
             courseId: new mongoose.Types.ObjectId(announcement.audience.targetCourseId),
-            status: 'active',
+            status: EnrollmentStatus.ACTIVE,
           })
             .select('studentId')
             .lean();

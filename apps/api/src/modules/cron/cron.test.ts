@@ -2,8 +2,12 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { cronRouter } from './cron.route.js';
 import { AnnouncementService } from '../communication/announcement.service.js';
 import { AIIndexSyncService } from '../ai/services/sync.service.js';
+import { assessmentService } from '../assessment/assessment.service.js';
+import { Invoice } from '../finance/invoice.model.js';
 
 vi.mock('../../config/env.js', () => ({
+  isAllowedOrigin: () => true,
+  getSiteUrl: () => 'http://localhost:3000',
   getEnv: () => ({
     NODE_ENV: 'test',
     FRONTEND_URL: 'http://localhost:3000',
@@ -23,6 +27,9 @@ describe('Cron & Scheduled Jobs Module — PRD §103, §104', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.spyOn(assessmentService, 'finalizeExpiredAttempts').mockResolvedValue(0);
+    vi.spyOn(assessmentService, 'publishScheduledAssessments').mockResolvedValue(0);
+    vi.spyOn(Invoice, 'updateMany').mockResolvedValue({ modifiedCount: 0 } as any);
   });
 
   describe('Authorization & Secret Verification', () => {
@@ -181,6 +188,7 @@ describe('Cron & Scheduled Jobs Module — PRD §103, §104', () => {
 
       const req: any = { headers: { authorization: `Bearer ${validSecret}` } };
       const res: any = {
+        status: vi.fn().mockReturnThis(),
         json: vi.fn(),
       };
       const next = vi.fn();

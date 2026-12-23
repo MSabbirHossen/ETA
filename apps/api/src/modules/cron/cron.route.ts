@@ -3,6 +3,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import { getEnv } from '../../config/env.js';
 import { AnnouncementService } from '../communication/announcement.service.js';
 import { AIIndexSyncService } from '../ai/services/sync.service.js';
+import { runMaintenanceJobs } from './jobs.js';
 
 const router = Router();
 
@@ -112,19 +113,10 @@ router.post('/cron/ai-sync', verifyCronSecret, async (req, res, next) => {
  */
 router.post('/cron/run', verifyCronSecret, async (_req, res, next) => {
   try {
-    const [publishedCount, aiResult] = await Promise.all([
-      AnnouncementService.publishScheduledAnnouncements(),
-      AIIndexSyncService.processPendingJobs(20),
-    ]);
-
-    res.json({
-      success: true,
-      data: {
-        task: 'unified_cron',
-        announcements: { publishedCount },
-        aiSync: aiResult,
-        timestamp: new Date().toISOString(),
-      },
+    const { results, failed } = await runMaintenanceJobs();
+    res.status(failed.length > 0 ? 500 : 200).json({
+      success: failed.length === 0,
+      data: { task: 'unified_cron', ...results, failed, timestamp: new Date().toISOString() },
     });
   } catch (err) {
     next(err);
