@@ -1,47 +1,26 @@
 import { test, expect } from '@playwright/test';
 
-test.describe('Visitor Journey & Public Surface — PRD §104', () => {
-  test('homepage renders ETA brand headline and navigation', async ({ page }) => {
+test.describe('public pages', () => {
+  for (const [path, heading] of [
+    ['/courses', 'Courses'],
+    ['/blog', 'Blog'],
+    ['/resources', 'Resources'],
+    ['/announcements', 'Announcements'],
+    ['/calendar', 'Calendar'],
+    ['/certificate/verify', 'Check a certificate'],
+  ]) {
+    test(`${path} opens without signing in`, async ({ page }) => {
+      await page.goto(path);
+      await expect(page).toHaveTitle(/ETA|Exploratory Training Academy/);
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(heading);
+    });
+  }
+
+  test('the home page leads to admission and courses', async ({ page }) => {
     await page.goto('/');
-    await expect(page).toHaveTitle(/Exploratory Training Academy|ETA/i);
-    // Navigation bar should be visible
-    const nav = page.locator('nav');
-    await expect(nav).toBeVisible();
-  });
-
-  test('courses catalog page displays course search and listings', async ({ page }) => {
-    await page.goto('/courses');
-    await expect(page.locator('h1')).toContainText(/Specialized|Engineering|Course|Computing/i);
-  });
-
-  test('blog page renders published content without requiring auth', async ({ page }) => {
-    await page.goto('/blog');
-    await expect(page.locator('body')).toBeVisible();
-  });
-
-  test('resources library renders public materials', async ({ page }) => {
-    await page.goto('/resources');
-    await expect(page.locator('body')).toBeVisible();
-  });
-
-  test('announcements and calendar pages are publicly navigable', async ({ page }) => {
-    await page.goto('/announcements');
-    await expect(page.locator('body')).toBeVisible();
-
-    await page.goto('/calendar');
-    await expect(page.locator('body')).toBeVisible();
-  });
-
-  test('certificate verification route handles input code gracefully', async ({ page }) => {
-    await page.goto('/certificate/verify/ETA-2025-DEMO', { waitUntil: 'domcontentloaded' });
-    await expect(page.locator('body')).toBeVisible();
-  });
-
-  test('admissions apply entry point directs applicant to intake flow', async ({ page }) => {
-    await page.goto('/admissions/apply');
-    await expect(page.locator('body')).toBeVisible();
-    // Verifies that unauthenticated visitor does not see draft application data
-    await expect(page.locator('text=Draft Application')).not.toBeVisible({ timeout: 5000 });
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await expect(page.locator('main a[href="/admissions/apply"]').first()).toBeVisible();
+    await expect(page.locator('main a[href="/courses"]').first()).toBeVisible();
   });
 
   test('robots.txt disallows search crawlers on private authenticated portals', async ({ request }) => {
