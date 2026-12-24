@@ -1,21 +1,16 @@
 /**
- * Exploratory Training Academy (ETA) — Production Service Worker
- * Architecture: Native Service Worker (PWA & Offline-First) — PRD §58, §75, §77
+ * Service worker of the ETA website.
  *
- * Cache Strategy:
- *  - Static Assets (/_next/static/, icons, logos): Cache-First (Bounded to 150 entries)
- *  - Public Content (/api/v1/cms/public, /api/v1/courses, etc.): Stale-While-Revalidate (Bounded to 50 entries)
- *  - HTML Navigation: Network-First with branded /offline fallback
- *  - Sensitive & Authenticated Data: STRICT NETWORK ONLY (Denylisted, Never Cached)
- *  - Lifecycle: New workers remain in 'waiting' state until user confirms via UI prompt
+ * It keeps only the offline page and static pictures. API answers are never stored, because
+ * they can hold one person's records on a shared device. A new version waits until the visitor
+ * agrees to reload, so nobody loses a half-written answer.
  */
 
-const SW_VERSION = '1.0.3';
+const SW_VERSION = '2.0.0';
 const STATIC_CACHE = `eta-static-v${SW_VERSION}`;
-const PUBLIC_CACHE = `eta-public-v${SW_VERSION}`;
 const OFFLINE_CACHE = `eta-offline-v${SW_VERSION}`;
 
-const EXPECTED_CACHES = [STATIC_CACHE, PUBLIC_CACHE, OFFLINE_CACHE];
+const EXPECTED_CACHES = [STATIC_CACHE, OFFLINE_CACHE];
 
 // Core app shell assets pre-cached on installation
 const PRECACHE_ASSETS = [
@@ -32,38 +27,7 @@ const PRECACHE_ASSETS = [
   '/logos/eta-logo-light.png',
 ];
 
-// Sensitive API routes that must NEVER be cached in Service Worker — PRD Security Principle
-const SENSITIVE_API_PATTERNS = [
-  '/api/v1/finance',
-  '/api/v1/analytics',
-  '/api/v1/reports',
-  '/api/v1/audit',
-  '/api/v1/audit-logs',
-  '/api/v1/messages',
-  '/api/v1/notifications',
-  '/api/v1/gradebook',
-  '/api/v1/attendance',
-  '/api/v1/assessments',
-  '/api/v1/assignments',
-  '/api/v1/admissions',
-  '/api/v1/guardians',
-  '/api/v1/auth',
-  '/api/v1/users',
-  '/api/v1/ai',
-];
-
-// Public content endpoints eligible for bounded stale-while-revalidate
-const PUBLIC_CONTENT_PATTERNS = [
-  '/api/v1/cms/public',
-  '/api/v1/blog',
-  '/api/v1/resources',
-  '/api/v1/courses',
-  '/api/v1/announcements/public',
-  '/api/v1/calendar/public',
-];
-
 const MAX_STATIC_CACHE_ITEMS = 150;
-const MAX_PUBLIC_CACHE_ITEMS = 50;
 
 /**
  * Trim cache to max items to avoid unbounded memory growth
@@ -104,7 +68,6 @@ self.addEventListener('activate', (event) => {
       return Promise.all(
         cacheNames.map((name) => {
           if (!EXPECTED_CACHES.includes(name) && name.startsWith('eta-')) {
-            console.log('[SW] Purging outdated cache:', name);
             return caches.delete(name);
           }
           return Promise.resolve();
@@ -139,25 +102,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 4. Check Sensitive Denylist & Authorization Header
-  // Private certificate management endpoints (issue, revoke, me) are sensitive
-  const isPrivateCertificate =
-    url.pathname.startsWith('/api/v1/certificates') &&
-    !url.pathname.startsWith('/api/v1/certificates/verify') &&
-    !url.pathname.startsWith('/api/v1/certificates/artifact');
-
-  const isSensitive =
-    SENSITIVE_API_PATTERNS.some((pattern) => url.pathname.startsWith(pattern)) ||
-    isPrivateCertificate;
-
-  const hasAuthHeader = request.headers.has('Authorization');
-
-  if (isSensitive || hasAuthHeader) {
-    // Strict Network-Only, NEVER stored in client CacheStorage
+  // 5. API answers always come from the network
+  if (url.pathname.startsWith('/api/') || request.headers.has('Authorization')) {
     return;
   }
 
-  // 5. Navigation / Page Requests (HTML App Shell)
+  // 6. Navigation / Page Requests (HTML App Shell)
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
@@ -173,7 +123,7 @@ self.addEventListener('fetch', (event) => {
           }
           // Minimal text fallback if offline cache is missing
           return new Response(
-            '<html><head><meta charset="utf-8"><title>ETA — Offline</title></head><body style="background:#060E1A;color:#fff;font-family:sans-serif;text-align:center;padding:50px;"><h2>You are currently offline</h2><p>Please check your internet connection.</p><button onclick="location.reload()" style="padding:10px 20px;background:#0B7CEB;color:#fff;border:none;border-radius:6px;cursor:pointer;">Retry</button></body></html>',
+            '<html><head><meta charset="utf-8"><title>You are offline</title></head><body style="background:#071B3B;color:#fff;font-family:sans-serif;text-align:center;padding:50px;"><h2>You are offline</h2><p>Please check your internet connection.</p><button onclick="location.reload()" style="padding:10px 20px;background:#0B7CEB;color:#fff;border:none;border-radius:6px;cursor:pointer;">Retry</button></body></html>',
             { headers: { 'Content-Type': 'text/html' } }
           );
         })
@@ -181,7 +131,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 6. Static Immutable Assets (fonts, favicons, logos, images)
+  // 7. Static Immutable Assets (fonts, favicons, logos, images)
   const isStaticAsset =
     url.pathname.startsWith('/favicons/') ||
     url.pathname.startsWith('/icons/') ||
@@ -215,45 +165,14 @@ self.addEventListener('fetch', (event) => {
     );
     return;
   }
-
-  // 7. Public Content API (Stale-While-Revalidate)
-  const isPublicApi = PUBLIC_CONTENT_PATTERNS.some((pattern) => url.pathname.startsWith(pattern));
-  if (isPublicApi) {
-    event.respondWith(
-      caches.open(PUBLIC_CACHE).then(async (cache) => {
-        const cachedResponse = await cache.match(request);
-
-        const fetchPromise = fetch(request)
-          .then((networkResponse) => {
-            // Only cache valid 200 responses, never error or unauthorized responses
-            if (networkResponse.ok && networkResponse.status === 200) {
-              cache.put(request, networkResponse.clone());
-              trimCache(PUBLIC_CACHE, MAX_PUBLIC_CACHE_ITEMS);
-            }
-            return networkResponse;
-          })
-          .catch(() => cachedResponse);
-
-        return cachedResponse || fetchPromise;
-      })
-    );
-    return;
-  }
 });
 
-// ── Message Event (Lifecycle & Privacy Commands) ─────────────────────────
+// ── Message Event (Lifecycle) ─────────────────────────
 self.addEventListener('message', (event) => {
   if (!event.data) return;
 
-  // Manual update trigger: invoked only when user clicks "Refresh Now" in update toast
+  // Manual update trigger: invoked only when user clicks "Reload" in update toast
   if (event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();
-  }
-
-  // Privacy cleanup on User Logout / Role Switch: logs privacy event
-  if (event.data.type === 'CLEAR_USER_DATA') {
-    // User-specific offline items are stored in localStorage/IndexedDB under user ID
-    // and purged by offlineStorage.clearUserData(). Public cache is preserved for
-    // anonymous offline navigation.
   }
 });

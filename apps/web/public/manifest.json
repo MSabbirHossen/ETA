@@ -1,14 +1,17 @@
 {
   "name": "Exploratory Training Academy",
   "short_name": "ETA",
-  "description": "Unified Academic, Training & Examination Management Platform. Learn • Explore • Grow.",
+  "description": "Courses, admissions and certificate checks at Exploratory Training Academy.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
   "theme_color": "#073C84",
-  "background_color": "#060E1A",
-  "categories": ["education", "productivity"],
+  "background_color": "#F3F6FA",
+  "categories": [
+    "education",
+    "productivity"
+  ],
   "lang": "en",
   "dir": "auto",
   "icons": [
