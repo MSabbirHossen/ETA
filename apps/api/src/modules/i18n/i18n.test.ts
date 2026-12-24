@@ -103,25 +103,19 @@ describe('Phase 16 — Multilingual Architecture & Locales (PRD §57)', () => {
 
   describe('Translation Resolution & Interpolation', () => {
     it('resolves top-level and nested translation keys for active locale', () => {
-      expect(resolveTranslation(SupportedLocale.EN, 'common.save')).toBe('Save Changes');
-      expect(resolveTranslation(SupportedLocale.BN, 'common.save')).toBe('সংরক্ষণ করুন');
-      expect(resolveTranslation(SupportedLocale.AR, 'common.save')).toBe('حفظ التغييرات');
+      expect(resolveTranslation(SupportedLocale.EN, 'common.viewAll')).toBe('View all');
+      expect(resolveTranslation(SupportedLocale.BN, 'common.viewAll')).toBe('সবগুলো দেখুন');
+      expect(resolveTranslation(SupportedLocale.AR, 'common.viewAll')).toBe('عرض الكل');
     });
 
     it('falls back to English when a key is missing or locale is invalid', () => {
-      expect(resolveTranslation('fr' as any, 'common.save')).toBe('Save Changes');
+      expect(resolveTranslation('fr' as any, 'common.viewAll')).toBe('View all');
       expect(resolveTranslation(SupportedLocale.AR, 'nonexistent.key')).toBe('nonexistent.key');
     });
 
     it('interpolates parameters safely without string concatenation artifacts', () => {
       expect(resolveTranslation(SupportedLocale.EN, 'nav.search')).toBe('Search');
-      // Dynamic interpolation test with custom dictionary lookup helper
-      const template = 'Showing {start} to {end} of {total} results';
-      const rendered = template
-        .replace('{start}', '1')
-        .replace('{end}', '25')
-        .replace('{total}', '100');
-      expect(rendered).toBe('Showing 1 to 25 of 100 results');
+      expect(resolveTranslation(SupportedLocale.EN, 'site.replyingTo', { name: 'Amina' })).toBe('Replying to Amina');
     });
   });
 

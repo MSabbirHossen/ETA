@@ -2,7 +2,6 @@ import React from "react";
 import Image from "next/image";
 
 export interface ETALoaderProps {
-  theme?: "dark" | "light";
   size?: "sm" | "md" | "lg" | number;
   label?: string;
   className?: string;
@@ -14,9 +13,8 @@ export interface ETALoaderProps {
  * Built-in prefers-reduced-motion support.
  */
 export const ETALoader: React.FC<ETALoaderProps> = ({
-  theme = "dark",
   size = "md",
-  label = "Loading Exploratory Training Academy...",
+  label = "Loading...",
   className = "",
 }) => {
   const pixelSize =
@@ -48,9 +46,7 @@ export const ETALoader: React.FC<ETALoaderProps> = ({
       </div>
       {label && size !== "sm" && (
         <span
-          className={`text-xs font-semibold tracking-wider uppercase font-mono transition-colors ${
-            theme === "dark" ? "text-[#16C4FF]/80" : "text-[#073C84]/80"
-          }`}
+          className="text-sm text-ink-2"
         >
           {label}
         </span>

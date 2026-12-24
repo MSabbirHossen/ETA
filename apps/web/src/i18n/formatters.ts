@@ -1,3 +1,4 @@
+import { DEFAULT_CURRENCY } from '../lib/money';
 import { SupportedLocale } from './config';
 
 /**
@@ -6,7 +7,8 @@ import { SupportedLocale } from './config';
 const INTL_LOCALE_MAP: Record<SupportedLocale, string> = {
   [SupportedLocale.EN]: 'en-US',
   [SupportedLocale.BN]: 'bn-BD',
-  [SupportedLocale.AR]: 'ar-SA',
+  // Saudi Arabic would otherwise show Hijri dates beside Gregorian date fields
+  [SupportedLocale.AR]: 'ar-SA-u-ca-gregory',
 };
 
 export function getIntlLocale(locale: SupportedLocale): string {
@@ -26,15 +28,10 @@ export function formatDate(
     const date = dateInput instanceof Date ? dateInput : new Date(dateInput);
     if (isNaN(date.getTime())) return '';
 
-    const defaultOptions: Intl.DateTimeFormatOptions = {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
+    return new Intl.DateTimeFormat(getIntlLocale(locale), {
+      ...(options ?? { year: 'numeric', month: 'short', day: 'numeric' }),
       ...(timeZone ? { timeZone } : {}),
-      ...options,
-    };
-
-    return new Intl.DateTimeFormat(getIntlLocale(locale), defaultOptions).format(date);
+    }).format(date);
   } catch {
     return String(dateInput);
   }
@@ -101,11 +98,11 @@ export function formatPercent(
 
 /**
  * Localized currency formatting from minor units (cents/paisa/halalas).
- * PRD §45: Authoritative stored value remains integer minor units.
+ * Authoritative stored value remains integer minor units.
  */
 export function formatCurrency(
   amountMinor: number,
-  currency: string = 'SAR',
+  currency: string = DEFAULT_CURRENCY,
   locale: SupportedLocale = SupportedLocale.EN
 ): string {
   try {
