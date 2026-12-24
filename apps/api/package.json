@@ -11,7 +11,8 @@
     "type-check": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "clean": "rimraf dist"
+    "clean": "rimraf dist",
+    "content:clean": "tsx src/scripts/remove-placeholder-content.ts"
   },
   "dependencies": {
     "@eta/config": "workspace:*",

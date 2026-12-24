@@ -27,50 +27,47 @@ const SiteSettingsSchema = new Schema<SiteSettingsDocument>(
     },
     tagline: {
       type: String,
-      default: 'Empowering future leaders through world-class technical education',
+      default: 'Learn, explore, grow',
       trim: true,
       maxlength: 300,
     },
     aboutText: {
       type: String,
-      default:
-        'Exploratory Training Academy (ETA) is a premier academic institution dedicated to cultivating engineering excellence, cutting-edge research, and leadership in emerging technologies.',
+      default: 'Exploratory Training Academy teaches programming and professional skills in small, scheduled batches.',
       trim: true,
       maxlength: 2000,
     },
     missionText: {
       type: String,
-      default:
-        'To empower learners worldwide with rigorous technical knowledge, applied problem-solving skills, and ethical leadership.',
+      default: '',
       trim: true,
       maxlength: 1000,
     },
     visionText: {
       type: String,
-      default:
-        'To be globally recognized as the benchmark institution for modern technical, computational, and exploratory education.',
+      default: '',
       trim: true,
       maxlength: 1000,
     },
     contactEmail: {
       type: String,
-      default: 'admissions@eta.edu',
+      default: '',
       trim: true,
       lowercase: true,
     },
     contactPhone: {
       type: String,
-      default: '+1 (555) 382-2026',
+      default: '',
       trim: true,
     },
     address: {
       type: String,
-      default: '100 Innovation Boulevard, Tech Campus, Academic City',
+      default: '',
       trim: true,
     },
     workingHours: {
       type: String,
-      default: 'Monday – Friday: 8:00 AM – 6:00 PM UTC',
+      default: '',
       trim: true,
     },
     socialLinks: {
@@ -83,7 +80,7 @@ const SiteSettingsSchema = new Schema<SiteSettingsDocument>(
     },
     primaryCtaText: {
       type: String,
-      default: 'Apply for Admission',
+      default: 'Apply for admission',
       trim: true,
     },
     primaryCtaLink: {
@@ -93,7 +90,7 @@ const SiteSettingsSchema = new Schema<SiteSettingsDocument>(
     },
     secondaryCtaText: {
       type: String,
-      default: 'Verify Credential',
+      default: 'Check a certificate',
       trim: true,
     },
     secondaryCtaLink: {
@@ -103,7 +100,7 @@ const SiteSettingsSchema = new Schema<SiteSettingsDocument>(
     },
     copyrightText: {
       type: String,
-      default: '© 2026 Exploratory Training Academy (ETA). All rights reserved.',
+      default: '',
       trim: true,
     },
     footerQuickLinks: [
@@ -115,13 +112,12 @@ const SiteSettingsSchema = new Schema<SiteSettingsDocument>(
     ],
     metaTitle: {
       type: String,
-      default: 'Exploratory Training Academy (ETA) | World-Class Technical Academy',
+      default: 'Exploratory Training Academy (ETA)',
       trim: true,
     },
     metaDescription: {
       type: String,
-      default:
-        'Exploratory Training Academy is a premier academic institution providing world-class education in engineering, applied computing, and leadership.',
+      default: 'Courses, admissions and certificate checks at Exploratory Training Academy.',
       trim: true,
     },
     keywords: [{ type: String, trim: true }],
@@ -151,28 +147,27 @@ const HeroSectionSchema = new Schema<HeroSectionDocument>(
   {
     eyebrow: {
       type: String,
-      default: 'ADMISSIONS OPEN FOR ACADEMIC YEAR 2026',
+      default: '',
       trim: true,
     },
     title: {
       type: String,
-      default: 'Pioneering Excellence in',
+      default: 'Learn a skill you can use, with a teacher who checks your work',
       trim: true,
     },
     highlightedTitle: {
       type: String,
-      default: 'Applied Engineering & Computing',
+      default: '',
       trim: true,
     },
     description: {
       type: String,
-      default:
-        'Join an elite community of scholars and practitioners. Experience immersive curriculum, world-class faculty mentorship, and verifiable digital credentials.',
+      default: 'Join a scheduled batch, attend live classes, hand in assignments and finish with a certificate anyone can verify.',
       trim: true,
     },
     primaryCtaText: {
       type: String,
-      default: 'Apply Now',
+      default: 'Apply for admission',
       trim: true,
     },
     primaryCtaLink: {
@@ -182,7 +177,7 @@ const HeroSectionSchema = new Schema<HeroSectionDocument>(
     },
     secondaryCtaText: {
       type: String,
-      default: 'Explore Programs',
+      default: 'See courses',
       trim: true,
     },
     secondaryCtaLink: {
@@ -192,7 +187,7 @@ const HeroSectionSchema = new Schema<HeroSectionDocument>(
     },
     badgeText: {
       type: String,
-      default: 'Top-Ranked Technical Academy 2026',
+      default: '',
       trim: true,
     },
     imageUrl: { type: String, trim: true },
