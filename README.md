@@ -57,9 +57,10 @@ tests start the website themselves and need Google Chrome.
 
 ## Deploy
 
-The website runs on Vercel. Pushing to `main` runs
-[`deploy-vercel.yml`](./.github/workflows/deploy-vercel.yml), which checks and deploys it. Set the
-values of `apps/web/.env.example` in the Vercel project.
+The website runs on Vercel, which deploys every push to `main` through its GitHub connection. It
+does not wait for the CI checks, so merge a pull request only when they pass. Set the values of
+`apps/web/.env.example` in the Vercel project, for the Production environment too: the production
+build stops if a required one is missing.
 
 The API is a normal Node.js server and needs its own host. Build the image from the repository
 root and give it the values of `apps/api/.env.example`:
