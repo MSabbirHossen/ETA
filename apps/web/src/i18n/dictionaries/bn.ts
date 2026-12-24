@@ -89,6 +89,9 @@ export const bn: TranslationDictionary = {
   pwa: {
     installPrompt: 'দ্রুত খুলতে ETA হোম স্ক্রিনে যোগ করুন।',
     installButton: 'যোগ করুন',
+    installPromptDesktop: 'দ্রুত খুলতে এই কম্পিউটারে ETA ইনস্টল করুন।',
+    installButtonDesktop: 'ইনস্টল করুন',
+    installPromptIos: 'ETA হোম স্ক্রিনে যোগ করতে Share চাপুন, তারপর “Add to Home Screen” বেছে নিন।',
     dismiss: 'এখন না',
     updateAvailable: 'নতুন সংস্করণ এসেছে।',
     refreshToUpdate: 'আবার লোড করুন',

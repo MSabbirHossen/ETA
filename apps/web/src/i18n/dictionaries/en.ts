@@ -89,6 +89,9 @@ export const en: TranslationDictionary = {
   pwa: {
     installPrompt: 'Add ETA to your home screen to open it faster.',
     installButton: 'Add',
+    installPromptDesktop: 'Install ETA on this computer to open it faster.',
+    installButtonDesktop: 'Install',
+    installPromptIos: 'To add ETA to your home screen, tap Share, then “Add to Home Screen”.',
     dismiss: 'Not now',
     updateAvailable: 'A new version is ready.',
     refreshToUpdate: 'Reload',

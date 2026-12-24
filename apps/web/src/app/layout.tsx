@@ -11,6 +11,7 @@ import {
   getLocaleDirection,
   type SupportedLocale,
 } from "../i18n";
+import { InstallBanner } from "../components/pwa/InstallBanner";
 import { ServiceWorkerRegister } from "../components/pwa/ServiceWorkerRegister";
 import { THEME_SCRIPT } from "../lib/theme";
 
@@ -75,6 +76,7 @@ export default async function RootLayout({
         <AuthProvider>
           <I18nProvider initialLocale={initialLocale}>
             <ServiceWorkerRegister />
+            <InstallBanner />
             {children}
           </I18nProvider>
         </AuthProvider>

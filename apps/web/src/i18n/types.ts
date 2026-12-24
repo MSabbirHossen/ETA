@@ -88,6 +88,9 @@ export interface TranslationDictionary {
   pwa: {
     installPrompt: string;
     installButton: string;
+    installPromptDesktop: string;
+    installButtonDesktop: string;
+    installPromptIos: string;
     dismiss: string;
     updateAvailable: string;
     refreshToUpdate: string;
