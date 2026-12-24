@@ -1,732 +1,292 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import Link from "next/link";
-import { Header } from "../../../components/layout/Header";
-import { Footer } from "../../../components/layout/Footer";
-import { ETALoader } from "../../../components/brand/ETALoader";
-import { apiClient } from "../../../lib/api-client";
-import { useAuth } from "../../../context/AuthContext";
+import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import {
-  type ICertificate,
-  type CertificateEligibilityResult,
   CertificateStatus,
   CertificateType,
   UserRole,
-} from "@eta/types";
-import {
-  Award,
-  Search,
-  Plus,
-  Download,
-  ExternalLink,
-  ShieldAlert,
-  RotateCcw,
-  CheckCircle2,
-  XCircle,
-  Filter,
-  Users,
-  Eye,
-  AlertTriangle,
-  X,
-  FileCheck,
-} from "lucide-react";
+  type CertificateEligibilityResult,
+  type IBatch,
+  type ICertificate,
+  type ICourse,
+} from '@eta/types';
+import { ETALoader } from '../../../components/brand/ETALoader';
+import { Page } from '../../../components/layout/Page';
+import { DownloadButton } from '../../../components/ui/DownloadButton';
+import { EmptyState } from '../../../components/ui/EmptyState';
+import { Notice, type NoticeMessage } from '../../../components/ui/Notice';
+import { PageHeading } from '../../../components/ui/PageHeading';
+import { RecordForm, optional, text, type FormValues } from '../../../components/ui/RecordForm';
+import { Status } from '../../../components/ui/Status';
+import { Tabs } from '../../../components/ui/Tabs';
+import { apiClient } from '../../../lib/api-client';
+import { label } from '../../../lib/labels';
+
+type Action =
+  | { kind: 'issue'; student: CertificateEligibilityResult }
+  | { kind: 'revoke' | 'reissue'; certificate: ICertificate };
+
+const select = 'mt-1 w-full rounded-lg border border-line-strong bg-field px-3 py-2 text-sm font-normal';
+const link = 'rounded-lg px-2 py-1.5 text-sm font-semibold text-accent hover:bg-raised';
+const day = (value: string | Date) => new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium' });
 
 export default function AdminCertificatesPage() {
-  const { user, status } = useAuth();
+  const [tab, setTab] = useState<'issued' | 'ready'>('issued');
+  const [certificates, setCertificates] = useState<ICertificate[] | null>(null);
+  const [courses, setCourses] = useState<ICourse[]>([]);
+  const [batches, setBatches] = useState<IBatch[]>([]);
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState('');
+  const [batchId, setBatchId] = useState('');
+  const [students, setStudents] = useState<{ batchId: string; list: CertificateEligibilityResult[] } | null>(null);
+  const [reload, setReload] = useState(0);
+  const [notice, setNotice] = useState<NoticeMessage | null>(null);
+  const [action, setAction] = useState<Action | null>(null);
 
-  // State
-  const [certificates, setCertificates] = useState<ICertificate[]>([]);
-  const [total, setTotal] = useState<number>(0);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [searchQuery, setSearchQuery] = useState<string>("");
-  const [statusFilter, setStatusFilter] = useState<string>("");
-  const [typeFilter, setTypeFilter] = useState<string>("");
-
-  // Modals
-  const [isEligibilityModalOpen, setIsEligibilityModalOpen] = useState<boolean>(false);
-  const [eligibilityCourseId, setEligibilityCourseId] = useState<string>("");
-  const [eligibilityBatchId, setEligibilityBatchId] = useState<string>("");
-  const [eligibilityResults, setEligibilityResults] = useState<CertificateEligibilityResult[]>([]);
-  const [loadingEligibility, setLoadingEligibility] = useState<boolean>(false);
-
-  // Single Issue Modal
-  const [isIssueModalOpen, setIsIssueModalOpen] = useState<boolean>(false);
-  const [issueStudentId, setIssueStudentId] = useState<string>("");
-  const [issueCourseId, setIssueCourseId] = useState<string>("");
-  const [issueBatchId, setIssueBatchId] = useState<string>("");
-  const [issueCertType, setIssueCertType] = useState<CertificateType>(CertificateType.COURSE_COMPLETION);
-  const [allowOverride, setAllowOverride] = useState<boolean>(false);
-  const [overrideReason, setOverrideReason] = useState<string>("");
-  const [issuing, setIssuing] = useState<boolean>(false);
-  const [modalError, setModalError] = useState<string | null>(null);
-
-  // Revoke Modal
-  const [revokingCert, setRevokingCert] = useState<ICertificate | null>(null);
-  const [revokeReason, setRevokeReason] = useState<string>("");
-  const [revoking, setRevoking] = useState<boolean>(false);
-
-  // Reissue Modal
-  const [reissuingCert, setReissuingCert] = useState<ICertificate | null>(null);
-  const [reissueReason, setReissueReason] = useState<string>("");
-  const [reissuing, setReissuing] = useState<boolean>(false);
-
-  // Fetch Certificates List
-  const fetchCertificates = async () => {
-    if (!user) return;
-    try {
-      const queryParams = new URLSearchParams();
-      if (searchQuery) queryParams.set("search", searchQuery);
-      if (statusFilter) queryParams.set("status", statusFilter);
-      if (typeFilter) queryParams.set("certificateType", typeFilter);
-
-      const res = await apiClient.get<{ certificates: ICertificate[]; total: number }>(
-        `/certificates?${queryParams.toString()}`
-      );
-      setCertificates(res.certificates || []);
-      setTotal(res.total || 0);
-    } catch (err: unknown) {
-      console.error("Failed to load certificates:", err);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const fail = useCallback((err: Error) => setNotice({ type: 'error', text: err.message }), []);
 
   useEffect(() => {
-    let isMounted = true;
-    if (user) {
-      const queryParams = new URLSearchParams();
-      if (searchQuery) queryParams.set("search", searchQuery);
-      if (statusFilter) queryParams.set("status", statusFilter);
-      if (typeFilter) queryParams.set("certificateType", typeFilter);
-
-      apiClient
-        .get<{ certificates: ICertificate[]; total: number }>(`/certificates?${queryParams.toString()}`)
-        .then((res) => {
-          if (!isMounted) return;
-          setCertificates(res.certificates || []);
-          setTotal(res.total || 0);
-          setLoading(false);
-        })
-        .catch((err) => {
-          console.error("Failed to load certificates:", err);
-          if (isMounted) setLoading(false);
-        });
-    }
+    let active = true;
+    Promise.all([apiClient.get<ICourse[]>('/courses?limit=100'), apiClient.get<IBatch[]>('/batches?limit=100')])
+      .then(([courseList, batchList]) => {
+        if (!active) return;
+        setCourses(courseList ?? []);
+        setBatches(batchList ?? []);
+        setBatchId(batchList?.[0]?._id ?? '');
+      })
+      .catch((err: Error) => active && fail(err));
     return () => {
-      isMounted = false;
+      active = false;
     };
-  }, [user, searchQuery, statusFilter, typeFilter]);
+  }, [fail]);
 
-  // Handle Eligibility Preview
-  const handleCheckEligibility = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!eligibilityCourseId.trim()) return;
+  useEffect(() => {
+    let active = true;
+    const timer = setTimeout(() => {
+      const params = new URLSearchParams({ limit: '100' });
+      if (search.trim()) params.set('search', search.trim());
+      if (status) params.set('status', status);
+      apiClient
+        .get<ICertificate[]>(`/certificates?${params}`)
+        .then((list) => active && setCertificates(list ?? []))
+        .catch((err: Error) => {
+          if (!active) return;
+          setCertificates([]);
+          fail(err);
+        });
+    }, 250);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [search, status, reload, fail]);
 
-    setLoadingEligibility(true);
-    try {
-      let url = `/certificates/eligibility?courseId=${eligibilityCourseId.trim()}`;
-      if (eligibilityBatchId.trim()) {
-        url += `&batchId=${eligibilityBatchId.trim()}`;
-      }
-      const results = await apiClient.get<CertificateEligibilityResult[]>(url);
-      setEligibilityResults(results || []);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to preview eligibility";
-      alert(msg);
-    } finally {
-      setLoadingEligibility(false);
-    }
-  };
+  const batch = batches.find((item) => item._id === batchId);
 
-  // Handle Single Issue Submit
-  const handleIssueCertificate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!issueStudentId.trim() || !issueCourseId.trim()) {
-      setModalError("Student ID and Course ID are required.");
-      return;
-    }
-
-    setIssuing(true);
-    setModalError(null);
-    try {
-      await apiClient.post("/certificates/issue", {
-        studentId: issueStudentId.trim(),
-        courseId: issueCourseId.trim(),
-        batchId: issueBatchId.trim() || undefined,
-        certificateType: issueCertType,
-        allowOverride,
-        overrideReason: allowOverride ? overrideReason.trim() : undefined,
+  useEffect(() => {
+    if (tab !== 'ready' || !batch) return;
+    let active = true;
+    apiClient
+      .get<CertificateEligibilityResult[]>(`/certificates/eligibility?courseId=${batch.courseId}&batchId=${batch._id}`)
+      .then((list) => active && setStudents({ batchId: batch._id, list: list ?? [] }))
+      .catch((err: Error) => {
+        if (!active) return;
+        setStudents({ batchId: batch._id, list: [] });
+        fail(err);
       });
+    return () => {
+      active = false;
+    };
+  }, [tab, batch, reload, fail]);
 
-      setIsIssueModalOpen(false);
-      setIssueStudentId("");
-      setIssueCourseId("");
-      setIssueBatchId("");
-      setOverrideReason("");
-      setAllowOverride(false);
-
-      fetchCertificates();
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to issue certificate";
-      setModalError(msg);
-    } finally {
-      setIssuing(false);
-    }
+  const done = (message: string) => {
+    setAction(null);
+    setNotice({ type: 'success', text: message });
+    setReload((count) => count + 1);
   };
 
-  // Handle Revoke Submit
-  const handleConfirmRevoke = async () => {
-    if (!revokingCert || !revokeReason.trim()) return;
-
-    setRevoking(true);
-    try {
-      await apiClient.post(`/certificates/${revokingCert.id}/revoke`, {
-        reason: revokeReason.trim(),
-      });
-      setRevokingCert(null);
-      setRevokeReason("");
-      fetchCertificates();
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to revoke certificate";
-      alert(msg);
-    } finally {
-      setRevoking(false);
-    }
+  const issue = async (student: CertificateEligibilityResult, values: FormValues) => {
+    await apiClient.post('/certificates/issue', {
+      studentId: student.studentId,
+      courseId: student.courseId,
+      batchId: student.batchId,
+      certificateType: values.certificateType,
+      allowOverride: !student.eligible,
+      overrideReason: student.eligible ? undefined : text(values.reason),
+    });
+    done(`Certificate issued to ${student.studentName}.`);
   };
 
-  // Handle Reissue Submit
-  const handleConfirmReissue = async () => {
-    if (!reissuingCert || !reissueReason.trim()) return;
-
-    setReissuing(true);
-    try {
-      await apiClient.post(`/certificates/${reissuingCert.id}/reissue`, {
-        reason: reissueReason.trim(),
-      });
-      setReissuingCert(null);
-      setReissueReason("");
-      fetchCertificates();
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to reissue certificate";
-      alert(msg);
-    } finally {
-      setReissuing(false);
-    }
-  };
-
-  if (status === "loading" || loading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[#050B14]">
-        <ETALoader size="lg" label="Loading Certificate Ledger..." />
-      </div>
-    );
-  }
+  const shownStudents = students?.batchId === batchId ? students.list : null;
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#050B14] text-slate-100">
-      <Header />
+    <Page roles={[UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.STAFF]}>
+      <PageHeading
+        title="Certificates"
+        description="Issue certificates to students who finished a batch. Anyone can check one with its code."
+      />
+      {notice && <Notice type={notice.type}>{notice.text}</Notice>}
+      <Tabs
+        label="Section"
+        active={tab}
+        onChange={setTab}
+        tabs={[
+          { id: 'issued', name: 'Issued' },
+          { id: 'ready', name: 'Students by batch' },
+        ]}
+      />
 
-      <main className="flex-1 pb-16">
-        <div className="mx-auto max-w-7xl px-4 pt-8 sm:px-6 lg:px-8">
-          {/* Header Bar */}
-          <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
-            <div>
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#0B7CEB]/20 text-[#16C4FF]">
-                  <Award className="h-5 w-5" />
-                </div>
-                <div>
-                  <h1 className="text-xl font-bold text-white sm:text-2xl">
-                    Certificates &amp; Credentials Management
-                  </h1>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => setIsEligibilityModalOpen(true)}
-                className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-white/10 transition"
-              >
-                <FileCheck className="h-4 w-4 text-[#16C4FF]" />
-                Preview Eligibility
-              </button>
-
-              <button
-                onClick={() => setIsIssueModalOpen(true)}
-                className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#0752B5] to-[#0B7CEB] px-4 py-2 text-xs font-semibold text-white shadow-md hover:brightness-110 transition"
-              >
-                <Plus className="h-4 w-4" />
-                Issue Certificate
-              </button>
-            </div>
-          </div>
-
-          {/* Filters Bar */}
-          <div className="mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-white/10 bg-[#071326] p-4">
-            <div className="relative min-w-[240px] flex-1">
-              <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-              <input
-                type="text"
-                placeholder="Search certificate number, student, or course..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full rounded-lg border border-white/10 bg-[#050B14] py-2 pl-9 pr-3 text-xs text-white placeholder-slate-500 focus:border-[#0B7CEB] focus:outline-none"
-              />
-            </div>
-
+      {tab === 'issued' ? (
+        <>
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              aria-label="Search certificates"
+              placeholder="Student, course or certificate number"
+              className="w-full rounded-lg border border-line-strong bg-field px-3 py-2 text-sm sm:max-w-sm"
+            />
             <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="rounded-lg border border-white/10 bg-[#050B14] px-3 py-2 text-xs text-slate-300 focus:border-[#0B7CEB] focus:outline-none"
+              value={status}
+              onChange={(event) => setStatus(event.target.value)}
+              aria-label="Status"
+              className="rounded-lg border border-line-strong bg-field px-3 py-2 text-sm"
             >
-              <option value="">All Statuses</option>
-              <option value={CertificateStatus.ISSUED}>Issued (Valid)</option>
-              <option value={CertificateStatus.REVOKED}>Revoked</option>
-              <option value={CertificateStatus.REPLACED}>Replaced</option>
+              <option value="">All certificates</option>
+              {[CertificateStatus.ISSUED, CertificateStatus.REVOKED, CertificateStatus.REPLACED].map((value) => (
+                <option key={value} value={value}>{label(value)}</option>
+              ))}
             </select>
-
-            <select
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value)}
-              className="rounded-lg border border-white/10 bg-[#050B14] px-3 py-2 text-xs text-slate-300 focus:border-[#0B7CEB] focus:outline-none"
-            >
-              <option value="">All Types</option>
-              <option value={CertificateType.COURSE_COMPLETION}>Course Completion</option>
-              <option value={CertificateType.PROGRAM_COMPLETION}>Program Completion</option>
-              <option value={CertificateType.PARTICIPATION}>Participation</option>
-              <option value={CertificateType.ACHIEVEMENT}>Achievement</option>
-            </select>
-
-            <span className="ml-auto text-xs text-slate-400">
-              Total: <strong className="text-white">{total}</strong> credentials
-            </span>
           </div>
-
-          {/* Table of Certificates */}
-          <div className="overflow-hidden rounded-xl border border-white/10 bg-[#071326] shadow-xl">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-white/10 bg-[#050B14]/80 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  <tr>
-                    <th className="px-4 py-3.5">Certificate ID</th>
-                    <th className="px-4 py-3.5">Student</th>
-                    <th className="px-4 py-3.5">Course &amp; Grade</th>
-                    <th className="px-4 py-3.5">Issued Date</th>
-                    <th className="px-4 py-3.5">Status</th>
-                    <th className="px-4 py-3.5 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/5 text-slate-300">
-                  {certificates.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="py-12 text-center text-slate-500">
-                        No certificates found matching your criteria.
-                      </td>
-                    </tr>
-                  ) : (
-                    certificates.map((cert) => {
-                      const isValid = cert.status === CertificateStatus.ISSUED;
-                      const isRevoked = cert.status === CertificateStatus.REVOKED;
-                      const isReplaced = cert.status === CertificateStatus.REPLACED;
-
-                      return (
-                        <tr key={cert.id} className="hover:bg-white/[0.02] transition">
-                          <td className="px-4 py-3.5 font-mono font-bold text-[#16C4FF]">
-                            {cert.certificateNumber}
-                          </td>
-                          <td className="px-4 py-3.5">
-                            <span className="font-semibold text-white block">
-                              {cert.credentialSnapshot?.studentName}
-                            </span>
-                            <span className="text-[10px] text-slate-500">
-                              {cert.studentId}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3.5">
-                            <span className="font-medium text-white block">
-                              {cert.credentialSnapshot?.courseTitle}
-                            </span>
-                            <span className="text-[10px] text-slate-400">
-                              Grade: {cert.grade || "Pass"} &bull; GPA: {cert.gpa !== undefined ? cert.gpa.toFixed(2) : "N/A"}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3.5">
-                            {new Date(cert.issuedAt).toLocaleDateString([], {
-                              month: "short",
-                              day: "numeric",
-                              year: "numeric",
-                            })}
-                          </td>
-                          <td className="px-4 py-3.5">
-                            <span
-                              className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                                isValid
-                                  ? "bg-emerald-500/20 text-emerald-400"
-                                  : isRevoked
-                                  ? "bg-rose-500/20 text-rose-400"
-                                  : "bg-amber-500/20 text-amber-400"
-                              }`}
-                            >
-                              {cert.status}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3.5 text-right">
-                            <div className="flex items-center justify-end gap-1.5">
-                              <a
-                                href={`/api/v1/certificates/${cert.id}/download`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="p-1 text-slate-400 hover:text-white transition"
-                                title="Download PDF"
-                              >
-                                <Download className="h-4 w-4" />
-                              </a>
-
-                              <Link
-                                href={`/certificate/verify/${cert.verificationCode}`}
-                                target="_blank"
-                                className="p-1 text-slate-400 hover:text-[#16C4FF] transition"
-                                title="Verify URL"
-                              >
-                                <ExternalLink className="h-4 w-4" />
-                              </Link>
-
-                              {isValid && (
-                                <>
-                                  <button
-                                    onClick={() => setRevokingCert(cert)}
-                                    className="p-1 text-rose-400 hover:text-rose-300 transition"
-                                    title="Revoke Credential"
-                                  >
-                                    <ShieldAlert className="h-4 w-4" />
-                                  </button>
-
-                                  <button
-                                    onClick={() => setReissuingCert(cert)}
-                                    className="p-1 text-amber-400 hover:text-amber-300 transition"
-                                    title="Reissue Replacement"
-                                  >
-                                    <RotateCcw className="h-4 w-4" />
-                                  </button>
-                                </>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </main>
-
-      {/* Eligibility Preview Modal */}
-      {isEligibilityModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4">
-          <div className="w-full max-w-3xl rounded-2xl border border-white/10 bg-[#071326] p-6 shadow-2xl max-h-[85vh] flex flex-col">
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <FileCheck className="h-4 w-4 text-[#16C4FF]" />
-                Preview Certificate Eligibility
-              </h3>
-              <button
-                onClick={() => setIsEligibilityModalOpen(false)}
-                className="text-slate-400 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleCheckEligibility} className="mt-4 flex gap-3">
-              <input
-                type="text"
-                placeholder="Course ObjectId *"
-                value={eligibilityCourseId}
-                onChange={(e) => setEligibilityCourseId(e.target.value)}
-                className="flex-1 rounded-lg border border-white/10 bg-[#050B14] p-2.5 text-xs text-white placeholder-slate-500 focus:border-[#0B7CEB] focus:outline-none"
-                required
-              />
-              <input
-                type="text"
-                placeholder="Batch ObjectId (optional)"
-                value={eligibilityBatchId}
-                onChange={(e) => setEligibilityBatchId(e.target.value)}
-                className="w-48 rounded-lg border border-white/10 bg-[#050B14] p-2.5 text-xs text-white placeholder-slate-500 focus:border-[#0B7CEB] focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={loadingEligibility}
-                className="rounded-lg bg-[#0752B5] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#0B7CEB]"
-              >
-                {loadingEligibility ? "Evaluating..." : "Evaluate"}
-              </button>
-            </form>
-
-            <div className="mt-4 flex-1 overflow-y-auto divide-y divide-white/10 border-t border-white/10 pt-2">
-              {eligibilityResults.length === 0 ? (
-                <div className="py-8 text-center text-xs text-slate-500">
-                  Enter a Course ID and click &quot;Evaluate&quot; to review student criteria (grades, attendance, tuition).
-                </div>
-              ) : (
-                eligibilityResults.map((cand) => (
-                  <div key={cand.studentId} className="py-3 flex items-start justify-between gap-4">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-white text-xs">
-                          {cand.studentName || cand.studentId}
-                        </span>
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
-                            cand.eligible
-                              ? "bg-emerald-500/20 text-emerald-400"
-                              : "bg-rose-500/20 text-rose-400"
-                          }`}
+          {!certificates ? (
+            <div className="flex justify-center py-20"><ETALoader size="md" label="Loading certificates" /></div>
+          ) : certificates.length === 0 ? (
+            <EmptyState
+              title={search || status ? 'No certificate matches' : 'No certificates yet'}
+              description={search || status ? 'Change the search or the status.' : 'Open Students by batch to issue the first one.'}
+            />
+          ) : (
+            <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
+              {certificates.map((certificate) => (
+                <li key={certificate.id} className="flex flex-col gap-2 px-4 py-3.5 lg:flex-row lg:items-center lg:gap-6">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold">{certificate.credentialSnapshot?.studentName}</p>
+                    <p className="text-sm text-ink-2">
+                      {certificate.credentialSnapshot?.courseTitle}, issued {day(certificate.issuedAt)},{' '}
+                      <span className="bidi-ltr">{certificate.certificateNumber}</span>
+                    </p>
+                  </div>
+                  <div className="-mx-2 flex flex-wrap items-center gap-1 lg:mx-0">
+                    <span className="mx-2"><Status value={certificate.status} /></span>
+                    <DownloadButton
+                      endpoint={`/certificates/${certificate.id}/download`}
+                      filename={`certificate-${certificate.certificateNumber}.pdf`}
+                    >
+                      PDF
+                    </DownloadButton>
+                    <Link href={`/certificate/verify/${certificate.verificationCode}`} className={link}>Check page</Link>
+                    {certificate.status === CertificateStatus.ISSUED && (
+                      <>
+                        <button type="button" className={link} onClick={() => setAction({ kind: 'reissue', certificate })}>Replace</button>
+                        <button
+                          type="button"
+                          className="rounded-lg px-2 py-1.5 text-sm font-semibold text-bad hover:bg-bad-soft"
+                          onClick={() => setAction({ kind: 'revoke', certificate })}
                         >
-                          {cand.eligible ? "ELIGIBLE" : "INELIGIBLE"}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-slate-400 mt-0.5">
-                        Grade: {cand.grade || "N/A"} &bull; GPA: {cand.gpa ?? "N/A"}
-                      </p>
-                      {cand.reasons.length > 0 && (
-                        <p className="text-[10px] text-rose-400/90 mt-1">
-                          {cand.reasons.join(" • ")}
-                        </p>
-                      )}
-                    </div>
-
-                    {cand.eligible && !cand.existingCertificate && (
-                      <button
-                        onClick={() => {
-                          setIssueStudentId(cand.studentId);
-                          setIssueCourseId(cand.courseId);
-                          setIssueBatchId(cand.batchId || "");
-                          setIsEligibilityModalOpen(false);
-                          setIsIssueModalOpen(true);
-                        }}
-                        className="rounded bg-[#0B7CEB] px-3 py-1 text-[11px] font-semibold text-white hover:brightness-110"
-                      >
-                        Issue
-                      </button>
+                          Revoke
+                        </button>
+                      </>
                     )}
                   </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Single Issue Modal */}
-      {isIssueModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4">
-          <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#071326] p-6 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <Plus className="h-4 w-4 text-[#16C4FF]" />
-                Issue Official Credential
-              </h3>
-              <button
-                onClick={() => setIsIssueModalOpen(false)}
-                className="text-slate-400 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            {modalError && (
-              <div className="mt-3 flex items-center gap-2 rounded bg-rose-500/10 border border-rose-500/30 p-2.5 text-xs text-rose-400">
-                <AlertTriangle className="h-4 w-4 shrink-0" />
-                <span>{modalError}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleIssueCertificate} className="mt-4 space-y-3">
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                  Student User ID *
-                </label>
-                <input
-                  type="text"
-                  placeholder="24-character ObjectId"
-                  value={issueStudentId}
-                  onChange={(e) => setIssueStudentId(e.target.value)}
-                  className="w-full rounded-lg border border-white/10 bg-[#050B14] p-2.5 text-xs text-white focus:border-[#0B7CEB] focus:outline-none"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                  Course ID *
-                </label>
-                <input
-                  type="text"
-                  placeholder="24-character ObjectId"
-                  value={issueCourseId}
-                  onChange={(e) => setIssueCourseId(e.target.value)}
-                  className="w-full rounded-lg border border-white/10 bg-[#050B14] p-2.5 text-xs text-white focus:border-[#0B7CEB] focus:outline-none"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                  Batch ID (optional)
-                </label>
-                <input
-                  type="text"
-                  placeholder="24-character ObjectId"
-                  value={issueBatchId}
-                  onChange={(e) => setIssueBatchId(e.target.value)}
-                  className="w-full rounded-lg border border-white/10 bg-[#050B14] p-2.5 text-xs text-white focus:border-[#0B7CEB] focus:outline-none"
-                />
-              </div>
-
-              <div className="pt-2 border-t border-white/10">
-                <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-300">
-                  <input
-                    type="checkbox"
-                    checked={allowOverride}
-                    onChange={(e) => setAllowOverride(e.target.checked)}
-                    className="rounded border-white/20 bg-[#050B14] text-[#0B7CEB]"
-                  />
-                  <span>Administrative Manual Override</span>
-                </label>
-
-                {allowOverride && (
-                  <div className="mt-2">
-                    <input
-                      type="text"
-                      placeholder="Administrative reason for manual override *"
-                      value={overrideReason}
-                      onChange={(e) => setOverrideReason(e.target.value)}
-                      className="w-full rounded-lg border border-white/10 bg-[#050B14] p-2.5 text-xs text-white focus:border-[#0B7CEB] focus:outline-none"
-                      required={allowOverride}
-                    />
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      ) : batches.length === 0 ? (
+        <EmptyState title="No batches yet" description="Certificates are issued to students of a batch." />
+      ) : (
+        <>
+          <label className="block max-w-md text-sm font-medium">
+            Batch
+            <select value={batchId} onChange={(event) => setBatchId(event.target.value)} className={select}>
+              {courses.map((course) => {
+                const items = batches.filter((item) => item.courseId === course._id);
+                return items.length === 0 ? null : (
+                  <optgroup key={course._id} label={course.title}>
+                    {items.map((item) => (
+                      <option key={item._id} value={item._id}>{item.batchName} ({item.batchCode})</option>
+                    ))}
+                  </optgroup>
+                );
+              })}
+            </select>
+          </label>
+          {!shownStudents ? (
+            <div className="flex justify-center py-20"><ETALoader size="md" label="Checking students" /></div>
+          ) : shownStudents.length === 0 ? (
+            <EmptyState title="No students in this batch" />
+          ) : (
+            <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
+              {shownStudents.map((student) => (
+                <li key={student.studentId} className="flex flex-col gap-2 px-4 py-3.5 md:flex-row md:items-center md:gap-6">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold">{student.studentName}</p>
+                    <p className="text-sm text-ink-2">
+                      {student.existingCertificate
+                        ? 'Already has a certificate'
+                        : student.eligible
+                          ? 'Meets every requirement'
+                          : student.reasons.join('. ')}
+                    </p>
                   </div>
-                )}
-              </div>
-
-              <div className="mt-6 flex justify-end gap-2 pt-3 border-t border-white/10">
-                <button
-                  type="button"
-                  onClick={() => setIsIssueModalOpen(false)}
-                  className="rounded-lg px-4 py-2 text-xs font-semibold text-slate-400 hover:text-white"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={issuing}
-                  className="rounded-lg bg-[#0B7CEB] px-5 py-2 text-xs font-semibold text-white hover:brightness-110"
-                >
-                  {issuing ? "Issuing..." : "Confirm Issuance"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+                  {!student.existingCertificate && (
+                    <button type="button" className={`${link} -mx-2 self-start md:mx-0 md:self-auto`} onClick={() => setAction({ kind: 'issue', student })}>
+                      {student.eligible ? 'Issue certificate' : 'Issue anyway'}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       )}
 
-      {/* Revoke Modal */}
-      {revokingCert && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4">
-          <div className="w-full max-w-md rounded-2xl border border-rose-500/30 bg-[#071326] p-6 shadow-2xl">
-            <h3 className="text-sm font-bold text-rose-400 flex items-center gap-2">
-              <ShieldAlert className="h-5 w-5" />
-              Revoke Certificate {revokingCert.certificateNumber}
-            </h3>
-            <p className="mt-2 text-xs text-slate-300">
-              Revocation is permanent and auditable. Public verification will immediately indicate that this
-              credential has been invalidated.
-            </p>
-
-            <div className="mt-4">
-              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                Formal Revocation Reason *
-              </label>
-              <textarea
-                rows={3}
-                placeholder="Specify administrative reason for revocation..."
-                value={revokeReason}
-                onChange={(e) => setRevokeReason(e.target.value)}
-                className="w-full rounded-lg border border-white/10 bg-[#050B14] p-2.5 text-xs text-white focus:border-rose-500 focus:outline-none"
-                required
-              />
-            </div>
-
-            <div className="mt-6 flex justify-end gap-2">
-              <button
-                onClick={() => setRevokingCert(null)}
-                className="rounded-lg px-4 py-2 text-xs font-semibold text-slate-400 hover:text-white"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleConfirmRevoke}
-                disabled={revoking || !revokeReason.trim()}
-                className="rounded-lg bg-rose-600 px-5 py-2 text-xs font-semibold text-white hover:bg-rose-500"
-              >
-                {revoking ? "Revoking..." : "Confirm Revoke"}
-              </button>
-            </div>
-          </div>
-        </div>
+      {action?.kind === 'issue' && (
+        <RecordForm
+          title={`Certificate for ${action.student.studentName}`}
+          submitLabel="Issue certificate"
+          fields={[
+            { name: 'certificateType', label: 'Type', type: 'select', required: true, options: Object.values(CertificateType).map((value) => ({ value, label: label(value) })) },
+            ...(action.student.eligible
+              ? []
+              : [{ name: 'reason', label: 'Why issue it without meeting the requirements', type: 'textarea' as const, required: true, minLength: 5, maxLength: 500 }]),
+          ]}
+          initial={{ certificateType: CertificateType.COURSE_COMPLETION, reason: '' }}
+          onClose={() => setAction(null)}
+          onSubmit={(values) => issue(action.student, values)}
+        />
       )}
-
-      {/* Reissue Modal */}
-      {reissuingCert && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4">
-          <div className="w-full max-w-md rounded-2xl border border-amber-500/30 bg-[#071326] p-6 shadow-2xl">
-            <h3 className="text-sm font-bold text-amber-400 flex items-center gap-2">
-              <RotateCcw className="h-5 w-5" />
-              Reissue Credential {reissuingCert.certificateNumber}
-            </h3>
-            <p className="mt-2 text-xs text-slate-300">
-              Reissuance marks the old credential as REPLACED and creates a new verifiable certificate
-              linked to the original audit trail.
-            </p>
-
-            <div className="mt-4">
-              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                Reason for Reissuance *
-              </label>
-              <input
-                type="text"
-                placeholder="e.g., Correction of honors designation or legal name"
-                value={reissueReason}
-                onChange={(e) => setReissueReason(e.target.value)}
-                className="w-full rounded-lg border border-white/10 bg-[#050B14] p-2.5 text-xs text-white focus:border-amber-500 focus:outline-none"
-                required
-              />
-            </div>
-
-            <div className="mt-6 flex justify-end gap-2">
-              <button
-                onClick={() => setReissuingCert(null)}
-                className="rounded-lg px-4 py-2 text-xs font-semibold text-slate-400 hover:text-white"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleConfirmReissue}
-                disabled={reissuing || !reissueReason.trim()}
-                className="rounded-lg bg-amber-600 px-5 py-2 text-xs font-semibold text-white hover:bg-amber-500"
-              >
-                {reissuing ? "Reissuing..." : "Confirm Reissue"}
-              </button>
-            </div>
-          </div>
-        </div>
+      {(action?.kind === 'revoke' || action?.kind === 'reissue') && (
+        <RecordForm
+          title={action.kind === 'revoke' ? 'Revoke certificate' : 'Replace certificate'}
+          intro={
+            action.kind === 'revoke'
+              ? `Anyone who checks ${action.certificate.certificateNumber} will see that it is no longer valid. This cannot be undone.`
+              : `${action.certificate.certificateNumber} stops being valid and a new certificate takes its place.`
+          }
+          submitLabel={action.kind === 'revoke' ? 'Revoke certificate' : 'Replace certificate'}
+          fields={[{ name: 'reason', label: 'Reason', type: 'textarea', required: true, minLength: 5, maxLength: 500 }]}
+          initial={{ reason: '' }}
+          onClose={() => setAction(null)}
+          onSubmit={async (values) => {
+            await apiClient.post(`/certificates/${action.certificate.id}/${action.kind}`, { reason: optional(values.reason) });
+            done(action.kind === 'revoke' ? 'Certificate revoked.' : 'Certificate replaced.');
+          }}
+        />
       )}
-
-      <Footer />
-    </div>
+    </Page>
   );
 }

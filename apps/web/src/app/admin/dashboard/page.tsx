@@ -1,140 +1,115 @@
 "use client";
 
-import React from 'react';
-import { ProtectedRoute } from '../../../components/auth/ProtectedRoute';
-import { Header } from '../../../components/layout/Header';
-import { Footer } from '../../../components/layout/Footer';
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { AdmissionStatus, InvoiceStatus, UserRole } from '@eta/types';
+import { Page } from '../../../components/layout/Page';
+import { getNavigation } from '../../../components/layout/navigation';
+import { PageHeading } from '../../../components/ui/PageHeading';
 import { useAuth } from '../../../context/AuthContext';
 import { useI18n } from '../../../i18n';
-import { UserRole } from '@eta/types';
-import { ShieldCheck, Users, Layers, ArrowRight, FileText, Award } from 'lucide-react';
-import Link from 'next/link';
+import { apiClient } from '../../../lib/api-client';
 
-export default function AdminDashboardPage() {
-  const { user, activeRole } = useAuth();
+interface Task {
+  text: string;
+  count: number;
+  href: string;
+}
+
+const LIMIT = 100;
+const size = (list: unknown[] | null) => list?.length ?? 0;
+
+/** What waits for the office. Each part loads on its own, so one failure does not hide the rest. */
+async function loadTasks(): Promise<{ tasks: Task[]; failed: boolean }> {
+  const today = new Date().toDateString();
+  const sources: Array<Promise<Task>> = [
+    apiClient.get<unknown[]>(`/admissions?status=${AdmissionStatus.SUBMITTED}&limit=${LIMIT}`).then((list) => ({
+      text: 'New applications to read',
+      count: size(list),
+      href: '/admin/admissions',
+    })),
+    apiClient.get<unknown[]>(`/admissions?status=${AdmissionStatus.APPROVED}&limit=${LIMIT}`).then((list) => ({
+      text: 'Accepted applicants to enrol',
+      count: size(list),
+      href: '/admin/admissions',
+    })),
+    apiClient.get<Array<{ verified?: boolean; status: string }>>(`/guardians/links?limit=${LIMIT}`).then((list) => ({
+      text: 'Guardian requests to check',
+      count: (list ?? []).filter((link) => link.status.toUpperCase() === 'PENDING').length,
+      href: '/admin/guardians',
+    })),
+    apiClient.get<unknown[]>(`/finance/invoices?status=${InvoiceStatus.OVERDUE}&limit=${LIMIT}`).then((list) => ({
+      text: 'Overdue invoices',
+      count: size(list),
+      href: '/admin/finance',
+    })),
+    apiClient.get<Array<{ scheduledStart: string }>>('/attendance/sessions').then((list) => ({
+      text: 'Classes today',
+      count: (list ?? []).filter((item) => new Date(item.scheduledStart).toDateString() === today).length,
+      href: '/admin/attendance',
+    })),
+  ];
+  const results = await Promise.allSettled(sources);
+  return {
+    tasks: results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : [])),
+    failed: results.some((result) => result.status === 'rejected'),
+  };
+}
+
+function Dashboard() {
   const { t } = useI18n();
+  const { activeRole } = useAuth();
+  const [data, setData] = useState<{ tasks: Task[]; failed: boolean } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    loadTasks().then((result) => active && setData(result));
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const navigation = getNavigation(activeRole);
+  const pages = [...navigation.main, ...navigation.more].filter((link) => link.href.startsWith('/admin/') && link.href !== '/admin/dashboard');
 
   return (
-    <ProtectedRoute allowedRoles={[UserRole.ADMIN, UserRole.SUPER_ADMIN]}>
-      <div className="min-h-screen flex flex-col bg-[#060E1A]">
-        <Header />
-
-        <main className="flex-1 mx-auto max-w-7xl w-full px-4 sm:px-6 lg:px-8 py-10 space-y-8">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-white/10 pb-6">
-            <div>
-
-              <h1 className="text-2xl sm:text-3xl font-bold text-white mt-1">
-                {t('portals.admin.title')}
-              </h1>
-              <p className="text-xs text-slate-400 mt-1">
-                {t('portals.student.welcomeBack')}, <span className="bidi-auto text-white">{user?.name}</span>.
-              </p>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <span className="rounded-full bg-amber-500/10 border border-amber-500/30 px-3 py-1 text-xs font-mono text-amber-400">
-                {t('roles.admin')}: {activeRole.toUpperCase()}
-              </span>
-              <Link
-                href="/profile"
-                className="btn-brand-primary text-xs py-2 px-4 rounded-xl font-semibold uppercase tracking-wider"
-              >
-                {t('nav.profileSettings')}
+    <>
+      <PageHeading title="Office" description="What needs attention today." />
+      <ul className="divide-y divide-line rounded-xl border border-line bg-surface" aria-busy={!data}>
+        {data ? (
+          data.tasks.map((task) => (
+            <li key={task.text}>
+              <Link href={task.href} className="flex items-center justify-between gap-4 px-4 py-3.5 hover:bg-raised sm:px-5">
+                <span className={task.count > 0 ? 'font-semibold' : 'text-ink-2'}>{task.text}</span>
+                <span className={`tabular-nums ${task.count > 0 ? 'text-xl font-bold text-accent' : 'text-ink-3'}`}>
+                  {task.count >= LIMIT ? `${LIMIT}+` : task.count}
+                </span>
               </Link>
-            </div>
-          </div>
+            </li>
+          ))
+        ) : (
+          <li className="px-4 py-3.5 text-ink-2 sm:px-5">{t('common.loading')}</li>
+        )}
+      </ul>
+      {data?.failed && <p className="text-sm text-bad">Some of this could not be loaded. Reload the page to try again.</p>}
+      <section aria-labelledby="pages-heading">
+        <h2 id="pages-heading" className="text-lg font-semibold">All office pages</h2>
+        <ul className="mt-3 grid grid-cols-2 gap-x-6 sm:grid-cols-3 lg:grid-cols-4">
+          {pages.map((link) => (
+            <li key={link.href} className="border-b border-line">
+              <Link href={link.href} className="block py-2.5 font-medium hover:text-accent hover:underline">{t(`site.${link.label}`)}</Link>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </>
+  );
+}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-            <Link
-              href="/admin/academic"
-              className="glass-panel rounded-2xl p-6 space-y-3 hover:border-[#16C4FF]/50 transition-all group block"
-            >
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3 text-white font-semibold text-sm">
-                  <Layers className="h-5 w-5 text-[#16C4FF]" />
-                  {t('portals.admin.manageCourses')}
-                </div>
-                <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-[#16C4FF] transition-colors" />
-              </div>
-            </Link>
-
-            <Link
-              href="/admin/classes"
-              className="glass-panel rounded-2xl p-6 space-y-3 hover:border-[#16C4FF]/50 transition-all group block"
-            >
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3 text-white font-semibold text-sm">
-                  <ShieldCheck className="h-5 w-5 text-emerald-400" />
-                  Teaching & Delivery Hub
-                </div>
-                <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-[#16C4FF] transition-colors" />
-              </div>
-            </Link>
-
-            <Link
-              href="/admin/assignments"
-              className="glass-panel rounded-2xl p-6 space-y-3 hover:border-[#16C4FF]/50 transition-all group block"
-            >
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3 text-white font-semibold text-sm">
-                  <FileText className="h-5 w-5 text-amber-400" />
-                  Coursework & Tasks
-                </div>
-                <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-[#16C4FF] transition-colors" />
-              </div>
-            </Link>
-
-            <Link
-              href="/admin/quizzes"
-              className="glass-panel rounded-2xl p-6 space-y-3 hover:border-[#16C4FF]/50 transition-all group block"
-            >
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3 text-white font-semibold text-sm">
-                  <FileText className="h-5 w-5 text-blue-400" />
-                  Examinations & Quizzes
-                </div>
-                <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-[#16C4FF] transition-colors" />
-              </div>
-            </Link>
-
-            <Link
-              href="/admin/attendance"
-              className="glass-panel rounded-2xl p-6 space-y-3 hover:border-[#16C4FF]/50 transition-all group block"
-            >
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3 text-white font-semibold text-sm">
-                  <Users className="h-5 w-5 text-indigo-400" />
-                  Attendance Oversight
-                </div>
-                <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-[#16C4FF] transition-colors" />
-              </div>
-            </Link>
-
-            <Link
-              href="/admin/gradebook"
-              className="glass-panel rounded-2xl p-6 space-y-3 hover:border-[#16C4FF]/50 transition-all group block"
-            >
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3 text-white font-semibold text-sm">
-                  <Award className="h-5 w-5 text-[#16C4FF]" />
-                  Results & Gradebook Oversight
-                </div>
-                <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-[#16C4FF] transition-colors" />
-              </div>
-            </Link>
-
-            <div className="glass-panel rounded-2xl p-6 space-y-3">
-              <div className="flex items-center gap-3 text-white font-semibold text-sm">
-                <Users className="h-5 w-5 text-purple-400" />
-                User Governance & RBAC
-              </div>
-            </div>
-          </div>
-
-        </main>
-
-        <Footer />
-      </div>
-    </ProtectedRoute>
+export default function AdminDashboardPage() {
+  return (
+    <Page roles={[UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.STAFF]}>
+      <Dashboard />
+    </Page>
   );
 }

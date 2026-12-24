@@ -1,850 +1,543 @@
 "use client";
 
-import React, { useState, useEffect } from 'react';
-import { ProtectedRoute } from '../../../components/auth/ProtectedRoute';
-import { Header } from '../../../components/layout/Header';
-import { Footer } from '../../../components/layout/Footer';
-import { apiClient } from '../../../lib/api-client';
-import { ETALoader } from '../../../components/brand/ETALoader';
+import { useCallback, useEffect, useState } from 'react';
 import {
-  UserRole,
-  type IProgram,
-  type ICourse,
-  type IBatch,
-  type IEnrollment,
-  type IUser,
-  ProgramStatus,
-  CourseLevel,
-  CourseVisibility,
-  CourseStatus,
   BatchStatus,
+  CourseLevel,
+  CourseStatus,
+  CourseVisibility,
   EnrollmentStatus,
+  ModuleStatus,
+  ProgramStatus,
+  UserRole,
+  type IBatch,
+  type ICourse,
+  type IEnrollment,
+  type IModule,
+  type IProgram,
+  type ISubject,
+  type IUser,
 } from '@eta/types';
+import { ETALoader } from '../../../components/brand/ETALoader';
+import { Page } from '../../../components/layout/Page';
+import { EmptyState } from '../../../components/ui/EmptyState';
+import { Notice, type NoticeMessage } from '../../../components/ui/Notice';
+import { PageHeading } from '../../../components/ui/PageHeading';
+import type { Person } from '../../../components/ui/PersonPicker';
 import {
-  GraduationCap,
-  BookOpen,
-  Calendar,
-  UserPlus,
-  Plus,
-  ShieldCheck,
-  CheckCircle2,
-  AlertCircle,
-  Users,
-  Layers,
-  ArrowRight,
-  Clock,
-  Award,
-} from 'lucide-react';
-import Link from 'next/link';
+  RecordForm,
+  dateFromToday,
+  optional,
+  people,
+  text,
+  toDateInput,
+  type FormField,
+  type FormValues,
+} from '../../../components/ui/RecordForm';
+import { Status } from '../../../components/ui/Status';
+import { Tabs } from '../../../components/ui/Tabs';
+import { apiClient } from '../../../lib/api-client';
+import { label } from '../../../lib/labels';
 
-type Tab = 'programs' | 'courses' | 'batches' | 'enrollments';
+type Tab = 'courses' | 'batches' | 'syllabus' | 'enrollments' | 'programs';
+type Editing =
+  | { kind: 'program'; item?: IProgram }
+  | { kind: 'course'; item?: ICourse }
+  | { kind: 'batch'; item?: IBatch }
+  | { kind: 'subject'; item?: ISubject }
+  | { kind: 'module'; item?: IModule; subjectId?: string }
+  | { kind: 'enrollment'; item?: IEnrollment };
+
+const optionsOf = (values: object) =>
+  Object.values(values).map((value) => ({ value: String(value), label: label(String(value)) }));
+const dayStart = (value: FormValues[string]) => new Date(`${text(value)}T00:00:00`).toISOString();
+const dayEnd = (value: FormValues[string]) => new Date(`${text(value)}T23:59:59`).toISOString();
+const formatDay = (value: string) => new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium' });
+
+const ADD: Record<Tab, { kind: Editing['kind']; name: string }> = {
+  courses: { kind: 'course', name: 'Add course' },
+  batches: { kind: 'batch', name: 'Add batch' },
+  syllabus: { kind: 'subject', name: 'Add subject' },
+  enrollments: { kind: 'enrollment', name: 'Enrol a student' },
+  programs: { kind: 'program', name: 'Add program' },
+};
 
 export default function AdminAcademicPage() {
-  const [activeTab, setActiveTab] = useState<Tab>('programs');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
-
-  // Data states
+  const [tab, setTab] = useState<Tab>('courses');
   const [programs, setPrograms] = useState<IProgram[]>([]);
   const [courses, setCourses] = useState<ICourse[]>([]);
   const [batches, setBatches] = useState<IBatch[]>([]);
   const [enrollments, setEnrollments] = useState<IEnrollment[]>([]);
-  const [allUsers, setAllUsers] = useState<IUser[]>([]);
+  const [names, setNames] = useState<Record<string, Person>>({});
+  const [subjects, setSubjects] = useState<ISubject[]>([]);
+  const [modules, setModules] = useState<IModule[]>([]);
+  const [syllabusCourseId, setSyllabusCourseId] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [notice, setNotice] = useState<NoticeMessage | null>(null);
+  const [editing, setEditing] = useState<Editing | null>(null);
 
-  // Modals
-  const [showProgramModal, setShowProgramModal] = useState(false);
-  const [showCourseModal, setShowCourseModal] = useState(false);
-  const [showBatchModal, setShowBatchModal] = useState(false);
-  const [showEnrollModal, setShowEnrollModal] = useState(false);
+  const load = useCallback(
+    () =>
+      Promise.all([
+        apiClient.get<IProgram[]>('/programs?limit=100'),
+        apiClient.get<ICourse[]>('/courses?limit=100'),
+        apiClient.get<IBatch[]>('/batches?limit=100'),
+        apiClient.get<IEnrollment[]>('/enrollments?limit=100'),
+        apiClient.get<IUser[]>('/users?limit=100&role=teacher'),
+      ]).then(([programList, courseList, batchList, enrollmentList, teachers]) => {
+        setPrograms(programList ?? []);
+        setCourses(courseList ?? []);
+        setBatches(batchList ?? []);
+        setEnrollments(enrollmentList ?? []);
+        setNames(Object.fromEntries((teachers ?? []).map((user) => [user._id, user])));
+        setSyllabusCourseId((current) => current || (courseList?.[0]?._id ?? ''));
+      }),
+    [],
+  );
 
-  // Forms
-  const [programForm, setProgramForm] = useState({
-    name: '',
-    shortDescription: '',
-    category: 'Technology',
-    duration: '6 Months',
-    status: ProgramStatus.ACTIVE,
-  });
+  useEffect(() => {
+    let active = true;
+    load()
+      .catch((err: Error) => active && setNotice({ type: 'error', text: err.message }))
+      .finally(() => active && setLoading(false));
+    return () => {
+      active = false;
+    };
+  }, [load]);
 
-  const [courseForm, setCourseForm] = useState({
-    programId: '',
-    title: '',
-    code: '',
-    description: '',
-    level: CourseLevel.BEGINNER,
-    status: CourseStatus.ACTIVE,
-    visibility: CourseVisibility.PUBLIC,
-    estimatedStudyHours: 40,
-  });
-
-  const [batchForm, setBatchForm] = useState({
-    courseId: '',
-    batchName: '',
-    batchCode: '',
-    startDate: '2026-10-01',
-    endDate: '2027-01-01',
-    enrollmentStart: '2026-09-15',
-    enrollmentEnd: '2026-10-01',
-    studentLimit: 30,
-    status: BatchStatus.UPCOMING,
-  });
-
-  const [enrollForm, setEnrollForm] = useState({
-    studentId: '',
-    courseId: '',
-    batchId: '',
-    status: EnrollmentStatus.ACTIVE,
-  });
-
-  const reloadData = React.useCallback(async () => {
-    try {
-      const [progRes, courseRes, batchRes, enrollRes, usersRes] = await Promise.all([
-        apiClient.get<IProgram[]>('/programs'),
-        apiClient.get<ICourse[]>('/courses'),
-        apiClient.get<IBatch[]>('/batches'),
-        apiClient.get<IEnrollment[]>('/enrollments'),
-        apiClient.get<IUser[]>('/users?limit=100').catch(() => []),
-      ]);
-      setPrograms(progRes || []);
-      setCourses(courseRes || []);
-      setBatches(batchRes || []);
-      setEnrollments(enrollRes || []);
-      setAllUsers(usersRes || []);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to load academic data');
-    }
+  const loadSyllabus = useCallback(async (courseId: string) => {
+    const [subjectList, moduleList] = await Promise.all([
+      apiClient.get<ISubject[]>(`/subjects?courseId=${courseId}`),
+      apiClient.get<IModule[]>(`/modules?courseId=${courseId}`),
+    ]);
+    return { subjectList: subjectList ?? [], moduleList: moduleList ?? [] };
   }, []);
 
   useEffect(() => {
-    let isMounted = true;
-    const initialLoad = async () => {
-      try {
-        const [progRes, courseRes, batchRes, enrollRes, usersRes] = await Promise.all([
-          apiClient.get<IProgram[]>('/programs'),
-          apiClient.get<ICourse[]>('/courses'),
-          apiClient.get<IBatch[]>('/batches'),
-          apiClient.get<IEnrollment[]>('/enrollments'),
-          apiClient.get<IUser[]>('/users?limit=100').catch(() => []),
-        ]);
-        if (isMounted) {
-          setPrograms(progRes || []);
-          setCourses(courseRes || []);
-          setBatches(batchRes || []);
-          setEnrollments(enrollRes || []);
-          setAllUsers(usersRes || []);
-          setLoading(false);
-        }
-      } catch (err: unknown) {
-        if (isMounted) {
-          setError(err instanceof Error ? err.message : 'Failed to load academic data');
-          setLoading(false);
-        }
-      }
-    };
-    void initialLoad();
+    if (!syllabusCourseId) return;
+    let active = true;
+    loadSyllabus(syllabusCourseId)
+      .then(({ subjectList, moduleList }) => {
+        if (!active) return;
+        setSubjects(subjectList);
+        setModules(moduleList);
+      })
+      .catch((err: Error) => active && setNotice({ type: 'error', text: err.message }));
     return () => {
-      isMounted = false;
+      active = false;
     };
-  }, []);
+  }, [syllabusCourseId, loadSyllabus]);
 
-  const handleCreateProgram = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    try {
-      await apiClient.post('/programs', programForm);
-      setSuccessMessage('Program created successfully!');
-      setShowProgramModal(false);
-      setProgramForm({
-        name: '',
-        shortDescription: '',
-        category: 'Technology',
-        duration: '6 Months',
-        status: ProgramStatus.ACTIVE,
-      });
-      void reloadData();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to create program');
+  const personOf = (id: string): Person => names[id] ?? { _id: id, name: 'Unknown teacher' };
+  const courseTitle = (id?: string | null) => courses.find((course) => course._id === id)?.title ?? 'Unknown course';
+  const teacherNames = (ids: string[] = []) => ids.map((id) => personOf(id).name).join(', ') || 'No teacher yet';
+  const courseOptions = courses.map((course) => ({ value: course._id, label: `${course.title} (${course.code})` }));
+
+  const saved = async (message: string) => {
+    setEditing(null);
+    setNotice({ type: 'success', text: message });
+    await load();
+    if (syllabusCourseId) {
+      const { subjectList, moduleList } = await loadSyllabus(syllabusCourseId);
+      setSubjects(subjectList);
+      setModules(moduleList);
     }
   };
+  const save = (path: string, id: string | undefined, body: object) =>
+    id ? apiClient.patch(`${path}/${id}`, body) : apiClient.post(path, body);
 
-  const handleCreateCourse = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    try {
-      await apiClient.post('/courses', {
-        ...courseForm,
-        programId: courseForm.programId || undefined,
-        estimatedStudyHours: Number(courseForm.estimatedStudyHours),
-      });
-      setSuccessMessage('Course created successfully!');
-      setShowCourseModal(false);
-      setCourseForm({
-        programId: '',
-        title: '',
-        code: '',
-        description: '',
-        level: CourseLevel.BEGINNER,
-        status: CourseStatus.ACTIVE,
-        visibility: CourseVisibility.PUBLIC,
-        estimatedStudyHours: 40,
-      });
-      void reloadData();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to create course');
+  const form = editing && buildForm(editing);
+
+  function buildForm(current: Editing): {
+    title: string;
+    fields: FormField[];
+    initial: FormValues;
+    submitLabel: string;
+    onSubmit: (values: FormValues) => Promise<void>;
+  } {
+    const verb = current.item ? 'Edit' : 'Add';
+    switch (current.kind) {
+      case 'program':
+        return {
+          title: `${verb} program`,
+          submitLabel: 'Save program',
+          fields: [
+            { name: 'name', label: 'Name', required: true, minLength: 2, maxLength: 150 },
+            { name: 'shortDescription', label: 'Description', type: 'textarea', required: true, minLength: 5, maxLength: 500 },
+            { name: 'category', label: 'Subject area', half: true, maxLength: 100 },
+            { name: 'duration', label: 'Length', half: true, maxLength: 100, hint: 'For example 6 months' },
+            { name: 'status', label: 'Status', type: 'select', required: true, options: optionsOf(ProgramStatus), hint: 'Only active programs can be applied to.' },
+          ],
+          initial: {
+            name: current.item?.name ?? '',
+            shortDescription: current.item?.shortDescription ?? '',
+            category: current.item?.category ?? '',
+            duration: current.item?.duration ?? '',
+            status: current.item?.status ?? ProgramStatus.ACTIVE,
+          },
+          onSubmit: async (values) => {
+            await save('/programs', current.item?._id, {
+              name: text(values.name),
+              shortDescription: text(values.shortDescription),
+              category: optional(values.category) ?? null,
+              duration: optional(values.duration) ?? null,
+              status: values.status,
+            });
+            await saved('Program saved.');
+          },
+        };
+      case 'course':
+        return {
+          title: `${verb} course`,
+          submitLabel: 'Save course',
+          fields: [
+            { name: 'title', label: 'Title', required: true, minLength: 2, maxLength: 200 },
+            { name: 'code', label: 'Code', required: true, half: true, minLength: 2, maxLength: 50, hint: 'For example WEB-101' },
+            { name: 'programId', label: 'Program', type: 'select', half: true, emptyLabel: 'No program', options: programs.map((program) => ({ value: program._id, label: program.name })), hint: 'Applicants find a course through its program.' },
+            { name: 'description', label: 'Description', type: 'textarea', required: true, minLength: 5 },
+            { name: 'level', label: 'Level', type: 'select', required: true, half: true, options: optionsOf(CourseLevel) },
+            { name: 'estimatedStudyHours', label: 'Study hours', type: 'number', half: true, min: 1 },
+            { name: 'duration', label: 'Length', half: true, maxLength: 100, hint: 'For example 12 weeks' },
+            { name: 'visibility', label: 'Who can see it', type: 'select', required: true, half: true, options: [
+              { value: CourseVisibility.PUBLIC, label: 'Everyone' },
+              { value: CourseVisibility.ENROLLMENT_ONLY, label: 'Enrolled students' },
+              { value: CourseVisibility.PRIVATE, label: 'Staff only' },
+            ] },
+            { name: 'teachers', label: 'Teachers', type: 'people', role: UserRole.TEACHER, hint: 'They can teach every batch of this course.' },
+            { name: 'status', label: 'Status', type: 'select', required: true, options: optionsOf(CourseStatus) },
+          ],
+          initial: {
+            title: current.item?.title ?? '',
+            code: current.item?.code ?? '',
+            programId: current.item?.programId ?? '',
+            description: current.item?.description ?? '',
+            level: current.item?.level ?? CourseLevel.BEGINNER,
+            estimatedStudyHours: current.item?.estimatedStudyHours ? String(current.item.estimatedStudyHours) : '',
+            duration: current.item?.duration ?? '',
+            visibility: current.item?.visibility ?? CourseVisibility.PUBLIC,
+            teachers: (current.item?.teacherIds ?? []).map(personOf),
+            status: current.item?.status ?? CourseStatus.ACTIVE,
+          },
+          onSubmit: async (values) => {
+            await save('/courses', current.item?._id, {
+              title: text(values.title),
+              code: text(values.code),
+              programId: optional(values.programId) ?? null,
+              description: text(values.description),
+              level: values.level,
+              estimatedStudyHours: text(values.estimatedStudyHours) ? Number(values.estimatedStudyHours) : null,
+              duration: optional(values.duration) ?? null,
+              visibility: values.visibility,
+              teacherIds: people(values.teachers),
+              status: values.status,
+            });
+            await saved('Course saved.');
+          },
+        };
+      case 'batch':
+        return {
+          title: `${verb} batch`,
+          submitLabel: 'Save batch',
+          fields: [
+            { name: 'courseId', label: 'Course', type: 'select', required: true, options: courseOptions },
+            { name: 'batchName', label: 'Name', required: true, half: true, minLength: 2, maxLength: 150 },
+            { name: 'batchCode', label: 'Code', required: true, half: true, minLength: 2, maxLength: 50 },
+            { name: 'enrollmentStart', label: 'Enrolment opens', type: 'date', required: true, half: true },
+            { name: 'enrollmentEnd', label: 'Enrolment closes', type: 'date', required: true, half: true },
+            { name: 'startDate', label: 'Classes start', type: 'date', required: true, half: true },
+            { name: 'endDate', label: 'Classes end', type: 'date', required: true, half: true },
+            { name: 'studentLimit', label: 'Places', type: 'number', required: true, half: true, min: 1 },
+            { name: 'meetingSchedule', label: 'Class times', half: true, maxLength: 500, hint: 'For example Sunday and Tuesday, 7:00 PM' },
+            { name: 'teachers', label: 'Teachers', type: 'people', role: UserRole.TEACHER },
+            { name: 'status', label: 'Status', type: 'select', required: true, options: optionsOf(BatchStatus) },
+          ],
+          initial: {
+            courseId: current.item?.courseId ?? '',
+            batchName: current.item?.batchName ?? '',
+            batchCode: current.item?.batchCode ?? '',
+            enrollmentStart: current.item ? toDateInput(current.item.enrollmentStart) : dateFromToday(0),
+            enrollmentEnd: current.item ? toDateInput(current.item.enrollmentEnd) : dateFromToday(21),
+            startDate: current.item ? toDateInput(current.item.startDate) : dateFromToday(28),
+            endDate: current.item ? toDateInput(current.item.endDate) : dateFromToday(112),
+            studentLimit: String(current.item?.studentLimit ?? 30),
+            meetingSchedule: current.item?.meetingSchedule ?? '',
+            teachers: (current.item?.teacherIds ?? []).map(personOf),
+            status: current.item?.status ?? BatchStatus.UPCOMING,
+          },
+          onSubmit: async (values) => {
+            await save('/batches', current.item?._id, {
+              courseId: values.courseId,
+              batchName: text(values.batchName),
+              batchCode: text(values.batchCode),
+              enrollmentStart: dayStart(values.enrollmentStart),
+              enrollmentEnd: dayEnd(values.enrollmentEnd),
+              startDate: dayStart(values.startDate),
+              endDate: dayEnd(values.endDate),
+              studentLimit: Number(values.studentLimit),
+              meetingSchedule: optional(values.meetingSchedule) ?? null,
+              teacherIds: people(values.teachers),
+              status: values.status,
+            });
+            await saved('Batch saved.');
+          },
+        };
+      case 'subject':
+        return {
+          title: `${verb} subject`,
+          submitLabel: 'Save subject',
+          fields: [
+            { name: 'title', label: 'Title', required: true, minLength: 2, maxLength: 150 },
+            { name: 'code', label: 'Code', required: true, half: true, minLength: 2, maxLength: 50 },
+            { name: 'sequence', label: 'Position', type: 'number', required: true, half: true, min: 0 },
+            { name: 'description', label: 'Description', type: 'textarea' },
+          ],
+          initial: {
+            title: current.item?.title ?? '',
+            code: current.item?.code ?? '',
+            sequence: String(current.item?.sequence ?? subjects.length + 1),
+            description: current.item?.description ?? '',
+          },
+          onSubmit: async (values) => {
+            await save('/subjects', current.item?._id, {
+              courseId: syllabusCourseId,
+              title: text(values.title),
+              code: text(values.code),
+              sequence: Number(values.sequence),
+              description: optional(values.description) ?? null,
+            });
+            await saved('Subject saved.');
+          },
+        };
+      case 'module': {
+        const subjectId = current.item?.subjectId ?? current.subjectId ?? '';
+        return {
+          title: `${verb} module`,
+          submitLabel: 'Save module',
+          fields: [
+            { name: 'title', label: 'Title', required: true, minLength: 2, maxLength: 200 },
+            { name: 'sequence', label: 'Position', type: 'number', required: true, half: true, min: 0 },
+            { name: 'status', label: 'Status', type: 'select', required: true, half: true, options: optionsOf(ModuleStatus) },
+          ],
+          initial: {
+            title: current.item?.title ?? '',
+            sequence: String(current.item?.sequence ?? modules.filter((item) => item.subjectId === subjectId).length + 1),
+            status: current.item?.status ?? ModuleStatus.PUBLISHED,
+          },
+          onSubmit: async (values) => {
+            await save('/modules', current.item?._id, {
+              subjectId,
+              title: text(values.title),
+              sequence: Number(values.sequence),
+              status: values.status,
+            });
+            await saved('Module saved.');
+          },
+        };
+      }
+      case 'enrollment':
+        if (current.item) {
+          const { _id, studentName, status } = current.item;
+          return {
+            title: `Enrolment of ${studentName ?? 'student'}`,
+            submitLabel: 'Save status',
+            fields: [{ name: 'status', label: 'Status', type: 'select', required: true, options: optionsOf(EnrollmentStatus) }],
+            initial: { status },
+            onSubmit: async (values) => {
+              await apiClient.patch(`/enrollments/${_id}/status`, { status: values.status });
+              await saved('Enrolment saved.');
+            },
+          };
+        }
+        return {
+          title: 'Enrol a student',
+          submitLabel: 'Enrol student',
+          fields: [
+            { name: 'student', label: 'Student', type: 'person', role: UserRole.STUDENT, required: true },
+            { name: 'courseId', label: 'Course', type: 'select', required: true, options: courseOptions, resets: ['batchId'] },
+            {
+              name: 'batchId',
+              label: 'Batch',
+              type: 'select',
+              required: true,
+              options: (values) =>
+                batches
+                  .filter((batch) => batch.courseId === values.courseId)
+                  .map((batch) => ({ value: batch._id, label: `${batch.batchName} (${batch.batchCode})` })),
+            },
+          ],
+          initial: { student: [], courseId: '', batchId: '' },
+          onSubmit: async (values) => {
+            await apiClient.post('/enrollments', {
+              studentId: people(values.student)[0],
+              courseId: values.courseId,
+              batchId: values.batchId,
+              status: EnrollmentStatus.ACTIVE,
+            });
+            await saved('Student enrolled.');
+          },
+        };
     }
-  };
+  }
 
-  const handleCreateBatch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    try {
-      await apiClient.post('/batches', {
-        ...batchForm,
-        startDate: new Date(batchForm.startDate).toISOString(),
-        endDate: new Date(batchForm.endDate).toISOString(),
-        enrollmentStart: new Date(batchForm.enrollmentStart).toISOString(),
-        enrollmentEnd: new Date(batchForm.enrollmentEnd).toISOString(),
-        studentLimit: Number(batchForm.studentLimit),
-      });
-      setSuccessMessage('Batch created successfully!');
-      setShowBatchModal(false);
-      void reloadData();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to create batch');
-    }
-  };
+  const editButton = (next: Editing, name: string) => (
+    <button
+      type="button"
+      onClick={() => setEditing(next)}
+      aria-label={`Edit ${name}`}
+      className="rounded-lg px-2 py-1.5 text-sm font-semibold text-accent hover:bg-raised"
+    >
+      Edit
+    </button>
+  );
 
-  const handleCreateEnrollment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    try {
-      await apiClient.post('/enrollments', enrollForm);
-      setSuccessMessage('Student enrolled successfully!');
-      setShowEnrollModal(false);
-      void reloadData();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to enroll student');
-    }
-  };
-
-  const studentsList = allUsers.filter((u) => u.roles.includes(UserRole.STUDENT));
+  const row = (key: string, title: string, detail: string, extra: string, status: string, edit: Editing) => (
+    <li key={key} className="flex flex-col gap-2 px-4 py-3.5 sm:flex-row sm:items-center sm:gap-6">
+      <div className="min-w-0 flex-1">
+        <p className="font-semibold">{title}</p>
+        <p className="text-sm text-ink-2">{detail}</p>
+      </div>
+      <p className="text-sm text-ink-2 sm:w-64">{extra}</p>
+      <div className="flex items-center justify-between gap-3 sm:w-40 sm:justify-end">
+        <Status value={status} />
+        {editButton(edit, title)}
+      </div>
+    </li>
+  );
+  const listClass = 'divide-y divide-line rounded-xl border border-line bg-surface';
+  const canAdd = tab !== 'syllabus' || Boolean(syllabusCourseId);
 
   return (
-    <ProtectedRoute allowedRoles={[UserRole.ADMIN, UserRole.SUPER_ADMIN]}>
-      <div className="min-h-screen bg-[#060E1A] text-slate-100 flex flex-col selection:bg-[#16C4FF] selection:text-[#060E1A]">
-        <Header />
+    <Page roles={[UserRole.ADMIN, UserRole.SUPER_ADMIN]}>
+      <PageHeading
+        title="Courses and batches"
+        description="Set up what the academy teaches, who teaches it and who is enrolled."
+      >
+        <button
+          type="button"
+          disabled={!canAdd}
+          onClick={() => setEditing({ kind: ADD[tab].kind } as Editing)}
+          className="btn-brand-primary rounded-lg px-4 py-2 text-sm disabled:opacity-50"
+        >
+          {ADD[tab].name}
+        </button>
+      </PageHeading>
+      {notice && <Notice type={notice.type}>{notice.text}</Notice>}
+      <Tabs
+        label="Section"
+        active={tab}
+        onChange={setTab}
+        tabs={[
+          { id: 'courses', name: 'Courses', count: courses.length },
+          { id: 'batches', name: 'Batches', count: batches.length },
+          { id: 'syllabus', name: 'Syllabus' },
+          { id: 'enrollments', name: 'Enrolments', count: enrollments.length },
+          { id: 'programs', name: 'Programs', count: programs.length },
+        ]}
+      />
 
-        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-          {/* Page Title Lockup */}
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-white/10 pb-6">
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
-                Academic Management Portal
-              </h1>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <Link
-                href="/admin/dashboard"
-                className="rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-xs font-semibold text-white hover:bg-white/10 transition-colors"
-              >
-                Back to Admin
-              </Link>
-            </div>
-          </div>
-
-          {/* Feedback Messages */}
-          {error && (
-            <div className="flex items-center gap-3 rounded-xl bg-red-500/10 border border-red-500/30 p-4 text-xs text-red-300">
-              <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
-              <span>{error}</span>
-            </div>
+      {loading ? (
+        <div className="flex justify-center py-20"><ETALoader size="md" label="Loading courses" /></div>
+      ) : tab === 'courses' ? (
+        courses.length ? (
+          <ul className={listClass}>
+            {courses.map((course) =>
+              row(course._id, course.title, `${course.code}, ${label(course.level)}`, teacherNames(course.teacherIds), course.status, { kind: 'course', item: course }),
+            )}
+          </ul>
+        ) : (
+          <EmptyState title="No courses yet" description="Add the first course, then open a batch for it." />
+        )
+      ) : tab === 'batches' ? (
+        batches.length ? (
+          <ul className={listClass}>
+            {batches.map((batch) =>
+              row(batch._id, `${batch.batchName} (${batch.batchCode})`, `${courseTitle(batch.courseId)}, ${formatDay(batch.startDate)} to ${formatDay(batch.endDate)}`, teacherNames(batch.teacherIds), batch.status, { kind: 'batch', item: batch }),
+            )}
+          </ul>
+        ) : (
+          <EmptyState title="No batches yet" description="A batch is one group of students taking a course together." />
+        )
+      ) : tab === 'programs' ? (
+        programs.length ? (
+          <ul className={listClass}>
+            {programs.map((program) =>
+              row(program._id, program.name, program.shortDescription, program.duration ?? '', program.status, { kind: 'program', item: program }),
+            )}
+          </ul>
+        ) : (
+          <EmptyState title="No programs yet" description="A program groups related courses. Applicants choose a program first." />
+        )
+      ) : tab === 'enrollments' ? (
+        enrollments.length ? (
+          <ul className={listClass}>
+            {enrollments.map((enrollment) =>
+              row(enrollment._id, enrollment.studentName ?? 'Deleted account', courseTitle(enrollment.courseId), batches.find((batch) => batch._id === enrollment.batchId)?.batchName ?? '', enrollment.status, { kind: 'enrollment', item: enrollment }),
+            )}
+          </ul>
+        ) : (
+          <EmptyState title="No enrolments yet" description="Accepted applicants are enrolled from Admissions, or enrol a student here." />
+        )
+      ) : courses.length ? (
+        <div className="space-y-5">
+          <label className="block max-w-md text-sm font-medium">
+            Course
+            <select
+              value={syllabusCourseId}
+              onChange={(event) => setSyllabusCourseId(event.target.value)}
+              className="mt-1 w-full rounded-lg border border-line-strong bg-field px-3 py-2 text-sm font-normal"
+            >
+              {courseOptions.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          </label>
+          {subjects.length === 0 && (
+            <EmptyState
+              title="No subjects in this course"
+              description="Add a subject, then modules inside it. Lessons are placed in modules."
+            />
           )}
-          {successMessage && (
-            <div className="flex items-center gap-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 p-4 text-xs text-emerald-300">
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-              <span>{successMessage}</span>
-            </div>
-          )}
-
-          {/* Tab Navigation */}
-          <div className="flex border-b border-white/10 gap-2">
-            {[
-              { id: 'programs', label: 'Programs', count: programs.length, icon: GraduationCap },
-              { id: 'courses', label: 'Courses', count: courses.length, icon: BookOpen },
-              { id: 'batches', label: 'Batches / Cohorts', count: batches.length, icon: Calendar },
-              { id: 'enrollments', label: 'Student Enrollments', count: enrollments.length, icon: UserPlus },
-            ].map((t) => {
-              const Icon = t.icon;
-              const isActive = activeTab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  onClick={() => {
-                    setActiveTab(t.id as Tab);
-                    setError(null);
-                    setSuccessMessage(null);
-                  }}
-                  className={`flex items-center gap-2 py-3 px-4 text-xs font-semibold uppercase tracking-wider border-b-2 transition-all ${isActive
-                    ? 'border-[#16C4FF] text-[#16C4FF] bg-[#16C4FF]/5'
-                    : 'border-transparent text-slate-400 hover:text-white hover:bg-white/5'
-                    }`}
-                >
-                  <Icon className="h-4 w-4" />
-                  <span>{t.label}</span>
-                  <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] text-slate-300">
-                    {t.count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {loading ? (
-            <div className="py-16 flex justify-center">
-              <ETALoader size="lg" label="Loading academic registry..." />
-            </div>
-          ) : (
-            <>
-              {/* TAB 1: PROGRAMS */}
-              {activeTab === 'programs' && (
-                <div className="space-y-6">
-                  <div className="flex justify-between items-center">
-                    <p className="text-xs text-slate-400">
-                      Academic programs represent top-level learning tracks.
-                    </p>
-                    <button
-                      onClick={() => setShowProgramModal(true)}
-                      className="btn-brand-primary flex items-center gap-2 text-xs py-2 px-4 rounded-xl font-semibold"
-                    >
-                      <Plus className="h-4 w-4" />
-                      Create Program
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                    {programs.map((p) => (
-                      <div key={p._id} className="glass-panel p-6 rounded-2xl space-y-4">
-                        <div className="flex items-center justify-between">
-                          <span className="rounded-md bg-[#16C4FF]/10 text-[#16C4FF] border border-[#16C4FF]/20 px-2.5 py-0.5 text-[10px] uppercase font-bold tracking-wider">
-                            {p.status}
-                          </span>
-                          <span className="text-xs text-slate-500 font-mono">/{p.slug}</span>
-                        </div>
-                        <h3 className="text-lg font-bold text-white">{p.name}</h3>
-                        <p className="text-xs text-slate-400 line-clamp-2">{p.shortDescription}</p>
-                        <div className="pt-2 border-t border-white/10 flex items-center justify-between text-xs text-slate-400">
-                          <span>{p.category || 'General'}</span>
-                          <span>{p.duration || 'Flexible'}</span>
-                        </div>
-                      </div>
-                    ))}
-                    {programs.length === 0 && (
-                      <div className="col-span-full text-center py-12 glass-panel rounded-2xl text-slate-400 text-xs">
-                        No academic programs created yet. Click &quot;Create Program&quot; to add one.
-                      </div>
-                    )}
-                  </div>
+          {subjects.map((subject) => (
+            <section key={subject._id} className="rounded-xl border border-line bg-surface">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
+                <h2 className="font-semibold">
+                  {subject.title} <span className="font-normal text-ink-3">{subject.code}</span>
+                </h2>
+                <div>
+                  {editButton({ kind: 'subject', item: subject }, subject.title)}
+                  <button
+                    type="button"
+                    onClick={() => setEditing({ kind: 'module', subjectId: subject._id })}
+                    className="rounded-lg px-2 py-1.5 text-sm font-semibold text-accent hover:bg-raised"
+                  >
+                    Add module
+                  </button>
                 </div>
-              )}
-
-              {/* TAB 2: COURSES */}
-              {activeTab === 'courses' && (
-                <div className="space-y-6">
-                  <div className="flex justify-between items-center">
-                    <p className="text-xs text-slate-400">
-                      Courses contain subjects, modules, and lessons.
-                    </p>
-                    <button
-                      onClick={() => setShowCourseModal(true)}
-                      className="btn-brand-primary flex items-center gap-2 text-xs py-2 px-4 rounded-xl font-semibold"
-                    >
-                      <Plus className="h-4 w-4" />
-                      Create Course
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                    {courses.map((c) => (
-                      <div key={c._id} className="glass-panel p-6 rounded-2xl space-y-4">
-                        <div className="flex items-center justify-between">
-                          <span className="rounded-md bg-[#073C84]/30 text-[#16C4FF] border border-[#073C84] px-2 py-0.5 text-[10px] font-mono font-bold">
-                            {c.code}
-                          </span>
-                          <span className="rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 text-[10px] uppercase font-semibold">
-                            {c.status}
-                          </span>
-                        </div>
-                        <h3 className="text-lg font-bold text-white">{c.title}</h3>
-                        <p className="text-xs text-slate-400 line-clamp-2">{c.description}</p>
-                        <div className="pt-2 border-t border-white/10 flex items-center justify-between text-xs text-slate-400">
-                          <span className="capitalize">{c.level || 'Beginner'}</span>
-                          <span>{c.estimatedStudyHours ? `${c.estimatedStudyHours}h` : 'Flexible'}</span>
-                        </div>
-                      </div>
-                    ))}
-                    {courses.length === 0 && (
-                      <div className="col-span-full text-center py-12 glass-panel rounded-2xl text-slate-400 text-xs">
-                        No courses created yet. Click &quot;Create Course&quot; to add one.
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* TAB 3: BATCHES */}
-              {activeTab === 'batches' && (
-                <div className="space-y-6">
-                  <div className="flex justify-between items-center">
-                    <p className="text-xs text-slate-400">
-                      Batches represent active cohort schedules for courses.
-                    </p>
-                    <button
-                      onClick={() => setShowBatchModal(true)}
-                      className="btn-brand-primary flex items-center gap-2 text-xs py-2 px-4 rounded-xl font-semibold"
-                    >
-                      <Plus className="h-4 w-4" />
-                      Create Batch
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                    {batches.map((b) => (
-                      <div key={b._id} className="glass-panel p-6 rounded-2xl space-y-4">
-                        <div className="flex items-center justify-between">
-                          <span className="rounded-md bg-purple-500/10 text-purple-300 border border-purple-500/20 px-2 py-0.5 text-[10px] font-mono font-bold">
-                            {b.batchCode}
-                          </span>
-                          <span className="rounded-md bg-[#16C4FF]/10 text-[#16C4FF] border border-[#16C4FF]/20 px-2 py-0.5 text-[10px] uppercase font-semibold">
-                            {b.status}
-                          </span>
-                        </div>
-                        <h3 className="text-base font-bold text-white">{b.batchName}</h3>
-                        <div className="space-y-1.5 text-xs text-slate-300">
-                          <div className="flex items-center gap-2">
-                            <Calendar className="h-3.5 w-3.5 text-slate-400" />
-                            <span>
-                              {new Date(b.startDate).toLocaleDateString()} —{' '}
-                              {new Date(b.endDate).toLocaleDateString()}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <Users className="h-3.5 w-3.5 text-slate-400" />
-                            <span>Capacity Limit: {b.studentLimit} Students</span>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                    {batches.length === 0 && (
-                      <div className="col-span-full text-center py-12 glass-panel rounded-2xl text-slate-400 text-xs">
-                        No batches created yet. Click &quot;Create Batch&quot; to start a new cohort.
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* TAB 4: ENROLLMENTS */}
-              {activeTab === 'enrollments' && (
-                <div className="space-y-6">
-                  <div className="flex justify-between items-center">
-                    <p className="text-xs text-slate-400">
-                      Manage student registrations in academic cohorts.
-                    </p>
-                    <button
-                      onClick={() => setShowEnrollModal(true)}
-                      className="btn-brand-primary flex items-center gap-2 text-xs py-2 px-4 rounded-xl font-semibold"
-                    >
-                      <UserPlus className="h-4 w-4" />
-                      Enroll Student
-                    </button>
-                  </div>
-
-                  <div className="glass-panel rounded-2xl overflow-hidden shadow-2xl">
-                    <table className="w-full text-left text-xs">
-                      <thead className="border-b border-white/10 bg-white/5 text-slate-400 uppercase tracking-wider font-semibold">
-                        <tr>
-                          <th className="py-3.5 px-4">Student</th>
-                          <th className="py-3.5 px-4">Course & Batch</th>
-                          <th className="py-3.5 px-4">Enrollment Date</th>
-                          <th className="py-3.5 px-4">Status</th>
-                          <th className="py-3.5 px-4">Payment</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-white/5 text-slate-300">
-                        {enrollments.map((e) => {
-                          const student = allUsers.find((u) => u._id === e.studentId);
-                          const course = courses.find((c) => c._id === e.courseId);
-                          const batch = batches.find((b) => b._id === e.batchId);
-                          return (
-                            <tr key={e._id} className="hover:bg-white/5 transition-colors">
-                              <td className="py-3.5 px-4 font-semibold text-white">
-                                {student ? student.name : e.studentId}
-                                {student && (
-                                  <div className="text-[10px] text-slate-400 font-normal">
-                                    {student.email}
-                                  </div>
-                                )}
-                              </td>
-                              <td className="py-3.5 px-4">
-                                <div className="font-semibold text-white">
-                                  {course ? course.title : e.courseId}
-                                </div>
-                                <div className="text-[10px] text-[#16C4FF]">
-                                  {batch ? batch.batchName : e.batchId}
-                                </div>
-                              </td>
-                              <td className="py-3.5 px-4 text-slate-400">
-                                {new Date(e.enrollmentDate).toLocaleDateString()}
-                              </td>
-                              <td className="py-3.5 px-4">
-                                <span className="rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 text-[10px] uppercase font-semibold">
-                                  {e.status}
-                                </span>
-                              </td>
-                              <td className="py-3.5 px-4">
-                                <span className="rounded-md bg-white/10 text-slate-300 px-2 py-0.5 text-[10px] uppercase font-mono">
-                                  {e.paymentStatus}
-                                </span>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                        {enrollments.length === 0 && (
-                          <tr>
-                            <td colSpan={5} className="py-8 text-center text-slate-500">
-                              No student enrollments recorded yet.
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-
-          {/* CREATE PROGRAM MODAL */}
-          {showProgramModal && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-              <div className="glass-panel w-full max-w-lg rounded-2xl p-6 space-y-4 shadow-2xl border border-white/20">
-                <h3 className="text-lg font-bold text-white">Create Academic Program</h3>
-                <form onSubmit={handleCreateProgram} className="space-y-4">
-                  <div className="space-y-1">
-                    <label className="text-xs font-semibold text-slate-300">Program Name</label>
-                    <input
-                      type="text"
-                      required
-                      value={programForm.name}
-                      onChange={(e) => setProgramForm({ ...programForm, name: e.target.value })}
-                      placeholder="e.g. Master of Applied AI"
-                      className="w-full rounded-xl border border-white/10 bg-[#06101E] py-2 px-3 text-xs text-white"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-xs font-semibold text-slate-300">Short Description</label>
-                    <textarea
-                      required
-                      value={programForm.shortDescription}
-                      onChange={(e) =>
-                        setProgramForm({ ...programForm, shortDescription: e.target.value })
-                      }
-                      placeholder="Concise overview of learning objectives..."
-                      className="w-full rounded-xl border border-white/10 bg-[#06101E] py-2 px-3 text-xs text-white h-20"
-                    />
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <label className="text-xs font-semibold text-slate-300">Category</label>
-                      <input
-                        type="text"
-                        value={programForm.category}
-                        onChange={(e) =>
-                          setProgramForm({ ...programForm, category: e.target.value })
-                        }
-                        className="w-full rounded-xl border border-white/10 bg-[#06101E] py-2 px-3 text-xs text-white"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-xs font-semibold text-slate-300">Duration</label>
-                      <input
-                        type="text"
-                        value={programForm.duration}
-                        onChange={(e) =>
-                          setProgramForm({ ...programForm, duration: e.target.value })
-                        }
-                        className="w-full rounded-xl border border-white/10 bg-[#06101E] py-2 px-3 text-xs text-white"
-                      />
-                    </div>
-                  </div>
-                  <div className="flex justify-end gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowProgramModal(false)}
-                      className="rounded-xl px-4 py-2 text-xs font-semibold text-slate-400 hover:bg-white/5"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      className="btn-brand-primary rounded-xl px-4 py-2 text-xs font-semibold"
-                    >
-                      Create Program
-                    </button>
-                  </div>
-                </form>
               </div>
-            </div>
-          )}
+              <ol className="divide-y divide-line">
+                {modules
+                  .filter((item) => item.subjectId === subject._id)
+                  .map((item) => (
+                    <li key={item._id} className="flex items-center gap-3 px-4 py-2.5 text-sm">
+                      <span className="min-w-0 flex-1">{item.title}</span>
+                      <Status value={item.status} />
+                      {editButton({ kind: 'module', item }, item.title)}
+                    </li>
+                  ))}
+                {!modules.some((item) => item.subjectId === subject._id) && (
+                  <li className="px-4 py-3 text-sm text-ink-3">No modules yet</li>
+                )}
+              </ol>
+            </section>
+          ))}
+        </div>
+      ) : (
+        <EmptyState title="No courses yet" description="Add a course before writing its syllabus." />
+      )}
 
-          {/* CREATE COURSE MODAL */}
-          {showCourseModal && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-              <div className="glass-panel w-full max-w-lg rounded-2xl p-6 space-y-4 shadow-2xl border border-white/20">
-                <h3 className="text-lg font-bold text-white">Create Academic Course</h3>
-                <form onSubmit={handleCreateCourse} className="space-y-4">
-                  <div className="space-y-1">
-                    <label className="text-xs font-semibold text-slate-300">Parent Program (Optional)</label>
-                    <select
-                      value={courseForm.programId}
-                      onChange={(e) => setCourseForm({ ...courseForm, programId: e.target.value })}
-                      className="w-full rounded-xl border border-white/10 bg-[#06101E] py-2 px-3 text-xs text-white"
-                    >
-                      <option value="">No Parent Program (Standalone Course)</option>
-                      {programs.map((p) => (
-                        <option key={p._id} value={p._id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <label className="text-xs font-semibold text-slate-300">Course Title</label>
-                      <input
-                        type="text"
-                        required
-                        value={courseForm.title}
-                        onChange={(e) => setCourseForm({ ...courseForm, title: e.target.value })}
-                        placeholder="e.g. Neural Networks"
-                        className="w-full rounded-xl border border-white/10 bg-[#06101E] py-2 px-3 text-xs text-white"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-xs font-semibold text-slate-300">Course Code</label>
-                      <input
-                        type="text"
-                        required
-                        value={courseForm.code}
-                        onChange={(e) => setCourseForm({ ...courseForm, code: e.target.value })}
-                        placeholder="e.g. CS101"
-                        className="w-full rounded-xl border border-white/10 bg-[#06101E] py-2 px-3 text-xs text-white uppercase font-mono"
-                      />
-                    </div>
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-xs font-semibold text-slate-300">Description</label>
-                    <textarea
-                      required
-                      value={courseForm.description}
-                      onChange={(e) =>
-                        setCourseForm({ ...courseForm, description: e.target.value })
-                      }
-                      className="w-full rounded-xl border border-white/10 bg-[#06101E] py-2 px-3 text-xs text-white h-20"
-                    />
-                  </div>
-                  <div className="flex justify-end gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowCourseModal(false)}
-                      className="rounded-xl px-4 py-2 text-xs font-semibold text-slate-400 hover:bg-white/5"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      className="btn-brand-primary rounded-xl px-4 py-2 text-xs font-semibold"
-                    >
-                      Create Course
-                    </button>
-                  </div>
-                </form>
-              </div>
-            </div>
-          )}
-
-          {/* CREATE BATCH MODAL */}
-          {showBatchModal && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-              <div className="glass-panel w-full max-w-lg rounded-2xl p-6 space-y-4 shadow-2xl border border-white/20">
-                <h3 className="text-lg font-bold text-white">Create Academic Batch</h3>
-                <form onSubmit={handleCreateBatch} className="space-y-4">
-                  <div className="space-y-1">
-                    <label className="text-xs font-semibold text-slate-300">Target Course</label>
-                    <select
-                      required
-                      value={batchForm.courseId}
-                      onChange={(e) => setBatchForm({ ...batchForm, courseId: e.target.value })}
-                      className="w-full rounded-xl border border-white/10 bg-[#06101E] py-2 px-3 text-xs text-white"
-                    >
-                      <option value="">Select a Course...</option>
-                      {courses.map((c) => (
-                        <option key={c._id} value={c._id}>
-                          {c.code} — {c.title}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <label className="text-xs font-semibold text-slate-300">Batch Name</label>
-                      <input
-                        type="text"
-                        required
-                        value={batchForm.batchName}
-                        onChange={(e) => setBatchForm({ ...batchForm, batchName: e.target.value })}
-                        placeholder="e.g. Spring 2026 Cohort"
-                        className="w-full rounded-xl border border-white/10 bg-[#06101E] py-2 px-3 text-xs text-white"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-xs font-semibold text-slate-300">Batch Code</label>
-                      <input
-                        type="text"
-                        required
-                        value={batchForm.batchCode}
-                        onChange={(e) => setBatchForm({ ...batchForm, batchCode: e.target.value })}
-                        placeholder="e.g. BATCH-2026-A"
-                        className="w-full rounded-xl border border-white/10 bg-[#06101E] py-2 px-3 text-xs text-white uppercase font-mono"
-                      />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <label className="text-xs font-semibold text-slate-300">Start Date</label>
-                      <input
-                        type="date"
-                        required
-                        value={batchForm.startDate}
-                        onChange={(e) => setBatchForm({ ...batchForm, startDate: e.target.value })}
-                        className="w-full rounded-xl border border-white/10 bg-[#06101E] py-2 px-3 text-xs text-white"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-xs font-semibold text-slate-300">End Date</label>
-                      <input
-                        type="date"
-                        required
-                        value={batchForm.endDate}
-                        onChange={(e) => setBatchForm({ ...batchForm, endDate: e.target.value })}
-                        className="w-full rounded-xl border border-white/10 bg-[#06101E] py-2 px-3 text-xs text-white"
-                      />
-                    </div>
-                  </div>
-                  <div className="flex justify-end gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowBatchModal(false)}
-                      className="rounded-xl px-4 py-2 text-xs font-semibold text-slate-400 hover:bg-white/5"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      className="btn-brand-primary rounded-xl px-4 py-2 text-xs font-semibold"
-                    >
-                      Create Batch
-                    </button>
-                  </div>
-                </form>
-              </div>
-            </div>
-          )}
-
-          {/* ENROLL STUDENT MODAL */}
-          {showEnrollModal && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-              <div className="glass-panel w-full max-w-lg rounded-2xl p-6 space-y-4 shadow-2xl border border-white/20">
-                <h3 className="text-lg font-bold text-white">Enroll Student in Batch</h3>
-                <form onSubmit={handleCreateEnrollment} className="space-y-4">
-                  <div className="space-y-1">
-                    <label className="text-xs font-semibold text-slate-300">Student</label>
-                    <select
-                      required
-                      value={enrollForm.studentId}
-                      onChange={(e) => setEnrollForm({ ...enrollForm, studentId: e.target.value })}
-                      className="w-full rounded-xl border border-white/10 bg-[#06101E] py-2 px-3 text-xs text-white"
-                    >
-                      <option value="">Select Student...</option>
-                      {studentsList.map((s) => (
-                        <option key={s._id} value={s._id}>
-                          {s.name} ({s.email})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-xs font-semibold text-slate-300">Course</label>
-                    <select
-                      required
-                      value={enrollForm.courseId}
-                      onChange={(e) => {
-                        const cid = e.target.value;
-                        setEnrollForm({ ...enrollForm, courseId: cid, batchId: '' });
-                      }}
-                      className="w-full rounded-xl border border-white/10 bg-[#06101E] py-2 px-3 text-xs text-white"
-                    >
-                      <option value="">Select Course...</option>
-                      {courses.map((c) => (
-                        <option key={c._id} value={c._id}>
-                          {c.code} — {c.title}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-xs font-semibold text-slate-300">Batch / Cohort</label>
-                    <select
-                      required
-                      value={enrollForm.batchId}
-                      onChange={(e) => setEnrollForm({ ...enrollForm, batchId: e.target.value })}
-                      className="w-full rounded-xl border border-white/10 bg-[#06101E] py-2 px-3 text-xs text-white"
-                    >
-                      <option value="">Select Batch...</option>
-                      {batches
-                        .filter((b) => !enrollForm.courseId || b.courseId === enrollForm.courseId)
-                        .map((b) => (
-                          <option key={b._id} value={b._id}>
-                            {b.batchCode} — {b.batchName}
-                          </option>
-                        ))}
-                    </select>
-                  </div>
-                  <div className="flex justify-end gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowEnrollModal(false)}
-                      className="rounded-xl px-4 py-2 text-xs font-semibold text-slate-400 hover:bg-white/5"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      className="btn-brand-primary rounded-xl px-4 py-2 text-xs font-semibold"
-                    >
-                      Confirm Enrollment
-                    </button>
-                  </div>
-                </form>
-              </div>
-            </div>
-          )}
-        </main>
-
-        <Footer />
-      </div>
-    </ProtectedRoute>
+      {form && editing && (
+        <RecordForm key={editing.kind + (editing.item?._id ?? 'new')} {...form} onClose={() => setEditing(null)} />
+      )}
+    </Page>
   );
 }
