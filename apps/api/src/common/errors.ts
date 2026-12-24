@@ -97,7 +97,7 @@ export class ServiceUnavailableError extends AppError {
 
 export class PrivateFileUploadsDisabledError extends BadRequestError {
   constructor(
-    message = 'Private document and file uploads are disabled during the controlled beta phase.'
+    message = 'File uploads are not available yet.'
   ) {
     super(message, 'PRIVATE_FILE_UPLOADS_DISABLED');
     Object.setPrototypeOf(this, new.target.prototype);

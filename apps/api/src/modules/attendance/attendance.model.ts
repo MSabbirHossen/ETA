@@ -6,6 +6,7 @@ import {
   type IAttendanceSession,
   type IAttendanceCorrection,
 } from '@eta/types';
+import { refToJson } from '../../common/serialize.js';
 
 // ============================================================================
 // Attendance Session Document & Schema
@@ -82,11 +83,11 @@ const attendanceSessionSchema = new Schema<AttendanceSessionDocument>(
     toJSON: {
       transform(_doc, ret: Record<string, any>) {
         ret._id = ret._id.toString();
-        ret.classSessionId = ret.classSessionId.toString();
-        ret.courseId = ret.courseId.toString();
-        ret.batchId = ret.batchId.toString();
-        ret.openedBy = ret.openedBy.toString();
-        if (ret.finalizedBy) ret.finalizedBy = ret.finalizedBy.toString();
+        ret.classSessionId = refToJson(ret.classSessionId);
+        ret.courseId = refToJson(ret.courseId);
+        ret.batchId = refToJson(ret.batchId);
+        ret.openedBy = refToJson(ret.openedBy);
+        ret.finalizedBy = refToJson(ret.finalizedBy);
         delete ret.__v;
         return ret;
       },
@@ -239,12 +240,12 @@ const attendanceRecordSchema = new Schema<AttendanceRecordDocument>(
     toJSON: {
       transform(_doc, ret: Record<string, any>) {
         ret._id = ret._id.toString();
-        ret.classSessionId = ret.classSessionId.toString();
-        if (ret.attendanceSessionId) ret.attendanceSessionId = ret.attendanceSessionId.toString();
-        ret.courseId = ret.courseId.toString();
-        ret.batchId = ret.batchId.toString();
-        ret.studentId = ret.studentId.toString();
-        ret.markedBy = ret.markedBy.toString();
+        ret.classSessionId = refToJson(ret.classSessionId);
+        ret.attendanceSessionId = refToJson(ret.attendanceSessionId);
+        ret.courseId = refToJson(ret.courseId);
+        ret.batchId = refToJson(ret.batchId);
+        ret.studentId = refToJson(ret.studentId);
+        ret.markedBy = refToJson(ret.markedBy);
         delete ret.__v;
         return ret;
       },

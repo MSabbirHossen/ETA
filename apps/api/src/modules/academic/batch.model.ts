@@ -1,5 +1,6 @@
 import mongoose, { Schema, type Document, type Model } from 'mongoose';
 import { BatchStatus, type IBatch } from '@eta/types';
+import { refToJson } from '../../common/serialize.js';
 
 export interface BatchDocument extends Document {
   courseId: mongoose.Types.ObjectId;
@@ -84,8 +85,8 @@ const batchSchema = new Schema<BatchDocument>(
     toJSON: {
       transform(_doc, ret: Record<string, any>) {
         ret._id = ret._id.toString();
-        ret.courseId = ret.courseId.toString();
-        ret.teacherIds = (ret.teacherIds || []).map((id: any) => id.toString());
+        ret.courseId = refToJson(ret.courseId);
+        ret.teacherIds = (ret.teacherIds || []).map(refToJson);
         delete ret.__v;
         return ret;
       },

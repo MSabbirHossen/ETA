@@ -2,7 +2,8 @@ import type { Request, Response, NextFunction } from 'express';
 import { academicService } from './academic.service.js';
 import { sendSuccess } from '../../common/response.js';
 import { ForbiddenError, UnauthorizedError, ValidationError } from '../../common/errors.js';
-import { UserRole } from '@eta/types';
+import { isOfficeRole, resolveAcademicAccess } from '../../common/academic-access.js';
+import { ProgramStatus, UserRole } from '@eta/types';
 
 export class AcademicController {
   // ----------------------------------------------------
@@ -29,7 +30,10 @@ export class AcademicController {
 
   async getProgram(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const program = await academicService.getProgram(req.params.idOrSlug as string);
+      const program = await academicService.getProgram(
+        req.params.idOrSlug as string,
+        isOfficeRole(req.user?.activeRole),
+      );
       sendSuccess(res, program, 'Program retrieved successfully');
     } catch (err) {
       next(err);
@@ -40,7 +44,7 @@ export class AcademicController {
     try {
       const { status, category, page, limit } = req.query;
       const result = await academicService.listPrograms({
-        status: status as any,
+        status: isOfficeRole(req.user?.activeRole) ? (status as any) : ProgramStatus.ACTIVE,
         category: category as string,
         page: page ? Number(page) : undefined,
         limit: limit ? Number(limit) : undefined,
@@ -84,7 +88,8 @@ export class AcademicController {
 
   async getCourse(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const course = await academicService.getCourse(req.params.idOrSlug as string);
+      const access = await resolveAcademicAccess(req.user?._id.toString(), req.user?.activeRole);
+      const course = await academicService.getCourse(req.params.idOrSlug as string, access);
       sendSuccess(res, course, 'Course retrieved successfully');
     } catch (err) {
       next(err);
@@ -93,14 +98,16 @@ export class AcademicController {
 
   async listCourses(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const { programId, status, level, page, limit } = req.query;
+      const { programId, status, level, page, limit, mine } = req.query;
+      const access = await resolveAcademicAccess(req.user?._id.toString(), req.user?.activeRole);
       const result = await academicService.listCourses({
+        mine: mine === 'true',
         programId: programId as string,
         status: status as any,
         level: level as string,
         page: page ? Number(page) : undefined,
         limit: limit ? Number(limit) : undefined,
-      });
+      }, access);
       sendSuccess(res, result.courses, 'Courses retrieved successfully', result.meta);
     } catch (err) {
       next(err);
@@ -152,13 +159,15 @@ export class AcademicController {
 
   async listBatches(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const { courseId, status, page, limit } = req.query;
+      const { courseId, status, page, limit, mine } = req.query;
+      const access = await resolveAcademicAccess(req.user?._id.toString(), req.user?.activeRole);
       const result = await academicService.listBatches({
+        mine: mine === 'true',
         courseId: courseId as string,
         status: status as any,
         page: page ? Number(page) : undefined,
         limit: limit ? Number(limit) : undefined,
-      });
+      }, access);
       sendSuccess(res, result.batches, 'Batches retrieved successfully', result.meta);
     } catch (err) {
       next(err);
@@ -266,11 +275,9 @@ export class AcademicController {
 
   async listModules(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const subjectId = req.query.subjectId as string;
-      if (!subjectId) {
-        throw new ValidationError('subjectId query parameter is required to list modules');
-      }
-      const modules = await academicService.listModules(subjectId);
+      const { subjectId, courseId } = req.query as { subjectId?: string; courseId?: string };
+      const access = await resolveAcademicAccess(req.user?._id.toString(), req.user?.activeRole);
+      const modules = await academicService.listModules({ subjectId, courseId }, access);
       sendSuccess(res, modules, 'Modules retrieved successfully');
     } catch (err) {
       next(err);

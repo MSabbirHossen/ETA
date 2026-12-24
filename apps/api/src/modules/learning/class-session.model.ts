@@ -1,5 +1,6 @@
 import mongoose, { Schema, type Document, type Model } from 'mongoose';
 import { ClassPlatform, ClassStatus, type IClassSession } from '@eta/types';
+import { refToJson } from '../../common/serialize.js';
 
 export interface ClassSessionDocument extends Document {
   title: string;
@@ -129,12 +130,12 @@ const classSessionSchema = new Schema<ClassSessionDocument>(
     toJSON: {
       transform(_doc, ret: Record<string, any>) {
         ret._id = ret._id.toString();
-        ret.batchId = ret.batchId.toString();
-        ret.courseId = ret.courseId.toString();
-        if (ret.subjectId) ret.subjectId = ret.subjectId.toString();
-        if (ret.moduleId) ret.moduleId = ret.moduleId.toString();
-        if (ret.lessonId) ret.lessonId = ret.lessonId.toString();
-        ret.teacherId = ret.teacherId.toString();
+        ret.batchId = refToJson(ret.batchId);
+        ret.courseId = refToJson(ret.courseId);
+        ret.subjectId = refToJson(ret.subjectId);
+        ret.moduleId = refToJson(ret.moduleId);
+        ret.lessonId = refToJson(ret.lessonId);
+        ret.teacherId = refToJson(ret.teacherId);
         delete ret.__v;
         return ret;
       },

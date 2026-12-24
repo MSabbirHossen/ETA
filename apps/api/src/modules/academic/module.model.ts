@@ -1,5 +1,6 @@
 import mongoose, { Schema, type Document, type Model } from 'mongoose';
 import { ModuleStatus, type IModule } from '@eta/types';
+import { refToJson } from '../../common/serialize.js';
 
 export interface ModuleDocument extends Document {
   subjectId: mongoose.Types.ObjectId;
@@ -63,7 +64,7 @@ const moduleSchema = new Schema<ModuleDocument>(
     toJSON: {
       transform(_doc, ret: Record<string, any>) {
         ret._id = ret._id.toString();
-        ret.subjectId = ret.subjectId.toString();
+        ret.subjectId = refToJson(ret.subjectId);
         if (ret.unlockRules?.prerequisiteModuleId) {
           ret.unlockRules.prerequisiteModuleId = ret.unlockRules.prerequisiteModuleId.toString();
         }

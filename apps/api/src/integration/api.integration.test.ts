@@ -165,6 +165,57 @@ describe('lessons', () => {
   });
 });
 
+describe('course catalogue', () => {
+  it('hides drafts and private courses from people outside them', async () => {
+    const { Course } = await import('../modules/academic/course.model.js');
+    const base = { programId: newId(), description: 'x' };
+    const open = await Course.create({ ...base, title: 'Open', slug: 'open', code: 'OPEN', status: 'active', visibility: 'public' } as any);
+    const draft = await Course.create({ ...base, title: 'Draft', slug: 'draft', code: 'DRAFT', status: 'draft', visibility: 'public' } as any);
+    const codes = async (path: string, token?: string) =>
+      (await api.request('GET', path, token)).json.data.map((item: any) => item.code);
+
+    expect(await codes('/courses')).toContain('OPEN');
+    expect(await codes('/courses')).not.toContain('DRAFT');
+    expect(await codes('/courses', 'admin')).toContain('DRAFT');
+    expect(await codes('/courses?mine=true', 'teacher')).toEqual(['ALG']);
+    expect((await api.request('GET', `/courses/${draft._id}`)).status).toBe(404);
+    expect((await api.request('GET', `/courses/${open._id}`)).status).toBe(200);
+  });
+
+  it('lists modules only for courses the person belongs to', async () => {
+    const { Subject } = await import('../modules/academic/subject.model.js');
+    const { Module } = await import('../modules/academic/module.model.js');
+    for (const [owner, name] of [[course, 'Equations'], [otherCourse, 'Motion']]) {
+      const subject = await Subject.create({ title: name, code: name, courseId: owner._id, sequence: 1 } as any);
+      await Module.create({ title: name, subjectId: subject._id, sequence: 1 } as any);
+    }
+    const titles = async (path: string, token: string) =>
+      (await api.request('GET', path, token)).json.data.map((item: any) => item.title);
+    expect(await titles('/modules', 'student')).toEqual(['Equations']);
+    expect(await titles(`/modules?courseId=${otherCourse._id}`, 'student')).toEqual([]);
+    expect((await titles('/modules', 'admin')).sort()).toEqual(['Equations', 'Motion']);
+  });
+});
+
+describe('records that include linked details', () => {
+  it('returns linked students and applications with their course and batch', async () => {
+    const linked = await api.request('GET', '/guardians/my-students', 'guardian');
+    expect(linked.status, JSON.stringify(linked.json)).toBe(200);
+    expect(linked.json.data[0].enrollments[0]).toMatchObject({
+      courseId: { title: 'Algebra' },
+      batchId: { batchName: 'ALG-1' },
+    });
+
+    const { AdmissionApplication } = await import('../modules/admission/admission-application.model.js');
+    await AdmissionApplication.create({
+      applicantId: student._id, programId: newId(), courseId: course._id, batchId: batch._id,
+      personalInfo: { fullName: 'A', email: 'a@example.com', phone: '1' }, status: 'SUBMITTED',
+    } as any);
+    const applications = await api.request('GET', '/admissions?limit=50', 'admin');
+    expect(applications.status, JSON.stringify(applications.json)).toBe(200);
+  });
+});
+
 describe('payments', () => {
   let invoiceId: string;
   const pay = (amountMinor: number, extra = {}) =>
@@ -256,6 +307,28 @@ describe('payments', () => {
 });
 
 describe('quizzes', () => {
+  it('gives two simultaneous starts the same attempt', async () => {
+    const { QuestionModel } = await import('../modules/assessment/question.model.js');
+    const { AssessmentModel } = await import('../modules/assessment/assessment.model.js');
+    const { AssessmentAttemptModel } = await import('../modules/assessment/attempt.model.js');
+    await AssessmentAttemptModel.init();
+    const question = await QuestionModel.create({
+      prompt: '1 + 1', type: 'MCQ', marks: 1, courseId: course._id, createdBy: admin._id, status: 'ACTIVE',
+      options: [{ id: 'a', text: '2', isCorrect: true }, { id: 'b', text: '3', isCorrect: false }],
+    } as any);
+    const assessment = await AssessmentModel.create({
+      title: 'Sums', slug: 'sums', courseId: course._id, batchId: batch._id, createdBy: admin._id,
+      questions: [{ questionId: question._id, marks: 1, order: 1 }], totalMarks: 1, passMark: 40,
+      durationMinutes: 10, attemptsAllowed: 1, resultReleasePolicy: 'IMMEDIATE',
+      opensAt: new Date(Date.now() - day), dueAt: new Date(Date.now() + day), status: 'PUBLISHED',
+    } as any);
+    const starts = await Promise.all(
+      Array.from({ length: 4 }, () => api.request('POST', `/assessments/${assessment._id}/attempts/start`, 'student', {})),
+    );
+    expect(starts.map((start) => start.status)).toEqual([201, 201, 201, 201]);
+    expect(await AssessmentAttemptModel.countDocuments({ assessmentId: assessment._id })).toBe(1);
+  });
+
   it('grades with the quiz marks and hides results until release', async () => {
     const { QuestionModel } = await import('../modules/assessment/question.model.js');
     const { AssessmentModel } = await import('../modules/assessment/assessment.model.js');
@@ -328,9 +401,65 @@ describe('certificates', () => {
   });
 });
 
+describe('message contacts', () => {
+  it('offers only people each person may write to', async () => {
+    const roles = async (token: string) => {
+      const response = await api.request('GET', '/conversations/contacts', token);
+      expect(response.status, JSON.stringify(response.json)).toBe(200);
+      return [...new Set(response.json.data.map((contact: any) => contact.role))].sort();
+    };
+    expect(await roles('student')).toEqual(['admin', 'teacher']);
+    expect(await roles('stranger')).toEqual(['admin']);
+    expect(await roles('teacher')).toEqual(['admin', 'guardian', 'student', 'teacher']);
+
+    const guardian = await api.request('GET', '/conversations/contacts', 'guardian');
+    const teacher = guardian.json.data.find((contact: any) => contact.role === 'teacher');
+    expect(teacher.studentId).toBe(student._id.toString());
+    const sent = await api.request('POST', '/conversations', 'guardian', {
+      recipientId: teacher._id, studentId: teacher.studentId, initialMessage: 'Hello',
+    });
+    expect(sent.status, JSON.stringify(sent.json)).toBe(201);
+  });
+});
+
 describe('class records', () => {
   it('keeps attendance lists away from students', async () => {
     expect((await api.request('GET', '/attendance/sessions', 'student')).status).toBe(403);
     expect((await api.request('GET', '/attendance/sessions', 'teacher')).status).toBe(200);
+  });
+});
+
+describe('own work', () => {
+  it('keeps the teacher\'s private notes and other students\' work away from students', async () => {
+    const { Assignment } = await import('../modules/assignment/assignment.model.js');
+    const { AssignmentSubmission } = await import('../modules/assignment/submission.model.js');
+    const teacher = await createUser('notes-teacher', UserRole.TEACHER);
+    const classmate = await createUser('classmate', UserRole.STUDENT);
+    const assignment = await Assignment.create({
+      title: 'Essay', slug: 'essay', courseId: course._id, batchId: batch._id, createdBy: teacher._id, teacherId: teacher._id, instructions: 'Write one page',
+      totalMarks: 10, passMarks: 4, dueDate: new Date(Date.now() + day), status: 'published',
+    } as any);
+    await AssignmentSubmission.create([student, classmate].map((person, index) => ({
+      assignmentId: assignment._id, studentId: person._id, attemptNumber: 1, submissionType: 'text',
+      textContent: `essay ${index}`, status: 'graded', score: 7, feedback: 'Good', privateNotes: 'Watch for copying',
+    })) as any);
+
+    for (const path of ['/assignments/submissions/me', `/assignments/${assignment._id}/my-submissions`]) {
+      const mine = await api.request('GET', path, 'student');
+      expect(mine.status, path).toBe(200);
+      const body = JSON.stringify(mine.json);
+      expect(body).toContain('essay 0');
+      expect(body).not.toContain('essay 1');
+      expect(body).not.toContain('Watch for copying');
+    }
+    expect((await api.request('GET', `/assignments/${assignment._id}/submissions`, 'student')).status).toBe(403);
+  });
+
+  it('lists only the student\'s own quiz attempts', async () => {
+    const mine = await api.request('GET', '/assessments/attempts/me', 'student');
+    expect(mine.status).toBe(200);
+    expect(mine.json.data.length).toBeGreaterThan(0);
+    const none = await api.request('GET', '/assessments/attempts/me', 'stranger');
+    expect(none.json.data).toEqual([]);
   });
 });

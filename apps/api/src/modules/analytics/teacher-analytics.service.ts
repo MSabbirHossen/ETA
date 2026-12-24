@@ -44,13 +44,12 @@ export class TeacherAnalyticsService {
       throw new ForbiddenError('Unauthorized: You are not assigned to this batch.');
     }
 
-    const targetCourseIds = filters?.courseId
-      ? [new mongoose.Types.ObjectId(filters.courseId)]
-      : assignedCourses.map((c) => c._id);
-
-    const targetBatchIds = filters?.batchId
-      ? [new mongoose.Types.ObjectId(filters.batchId)]
-      : assignedBatches.map((b) => b._id);
+    const targetBatches = assignedBatches.filter(
+      (batch) =>
+        (!filters?.courseId || batch.courseId?.toString() === filters.courseId) &&
+        (!filters?.batchId || batch._id.toString() === filters.batchId)
+    );
+    const targetBatchIds = targetBatches.map((batch) => batch._id);
 
     // 2. Enrolled Students in Scope
     const enrollments = await Enrollment.find({
@@ -240,7 +239,7 @@ export class TeacherAnalyticsService {
       const studentAttendanceRate =
         attData && attData.total > 0 ? Math.round((attData.present / attData.total) * 100) : null;
       if (attData && attData.total >= 2 && studentAttendanceRate !== null && studentAttendanceRate < 75) {
-        reasons.push(`Attendance rate is ${studentAttendanceRate}% (below 75% requirement)`);
+        reasons.push(`Attendance is ${studentAttendanceRate}%, below 75%`);
       }
 
       // B. Assessment Check
@@ -248,7 +247,7 @@ export class TeacherAnalyticsService {
       const studentAvgScore =
         scoreData && scoreData.count > 0 ? Math.round((scoreData.scoreSum / scoreData.count) * 100) / 100 : null;
       if (studentAvgScore !== null && studentAvgScore < 60) {
-        reasons.push(`Average assessment score is ${studentAvgScore}% (below 60% passing mark)`);
+        reasons.push(`Quiz average is ${studentAvgScore}%, below 60%`);
       }
 
       // C. Missing Assignments
@@ -265,7 +264,7 @@ export class TeacherAnalyticsService {
         }
       }
       if (missingCount >= 2) {
-        reasons.push(`${missingCount} overdue assignments have not been submitted`);
+        reasons.push(`${missingCount} overdue assignments not handed in`);
       }
 
       if (reasons.length > 0) {
@@ -287,8 +286,7 @@ export class TeacherAnalyticsService {
 
     // 8. Batch Breakdown
     const batchBreakdown: ITeacherBatchBreakdown[] = [];
-    for (const b of assignedBatches) {
-      if (filters?.batchId && b._id.toString() !== filters.batchId) continue;
+    for (const b of targetBatches) {
       const bEnrollments = enrollments.filter(
         (e: any) => (e.batchId?._id || e.batchId)?.toString() === b._id.toString()
       );
@@ -300,13 +298,19 @@ export class TeacherAnalyticsService {
       const bAttRate = bRecords.length > 0 ? Math.round((bPresent / bRecords.length) * 100) : null;
 
       const course = assignedCourses.find((c) => c._id.toString() === (b as any).courseId?.toString());
+      const bAssignmentIds = new Set(
+        publishedAssignments.filter((a) => a.batchId?.toString() === b._id.toString()).map((a) => a._id.toString())
+      );
+      const bExpected = bAssignmentIds.size * bEnrollments.length;
+      const bSubmitted = submissions.filter((s) => bAssignmentIds.has(s.assignmentId.toString())).length;
       batchBreakdown.push({
         batchId: b._id.toString(),
         batchName: b.batchName,
         courseTitle: course?.title || 'Course',
         studentCount: bEnrollments.length,
         attendanceRate: bAttRate,
-        assignmentCompletionRate,
+        assignmentCompletionRate:
+          bExpected > 0 ? Math.min(100, Math.round((bSubmitted / bExpected) * 100)) : null,
       });
     }
 

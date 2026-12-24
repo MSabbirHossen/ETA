@@ -36,7 +36,7 @@ export const updateSiteSettingsSchema = z.object({
   aboutText: z.string().max(2000).optional(),
   missionText: z.string().max(1000).optional(),
   visionText: z.string().max(1000).optional(),
-  contactEmail: z.string().email().optional(),
+  contactEmail: z.string().email().or(z.literal('')).optional(),
   contactPhone: z.string().max(50).optional(),
   address: z.string().max(300).optional(),
   workingHours: z.string().max(100).optional(),

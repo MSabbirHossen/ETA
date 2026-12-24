@@ -367,7 +367,7 @@ export class GuardianService {
         status: EnrollmentStatus.ACTIVE,
       })
         .populate('courseId', 'title code level')
-        .populate('batchId', 'name code startDate endDate');
+        .populate('batchId', 'batchName batchCode startDate endDate');
 
       result.push({
         linkId: link._id,

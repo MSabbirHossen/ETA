@@ -74,6 +74,13 @@ assignmentRouter.post(
 );
 
 assignmentRouter.get(
+  '/assignments/submissions/me',
+  authenticate,
+  requirePermissions(Permission.SUBMISSION_VIEW_SELF),
+  AssignmentController.listMySubmissions,
+);
+
+assignmentRouter.get(
   '/assignments/:id/my-submissions',
   authenticate,
   requirePermissions(Permission.SUBMISSION_VIEW_SELF),

@@ -62,6 +62,8 @@ export interface IAssignmentSubmission {
   _id: string;
   assignmentId: string;
   studentId: string;
+  /** Only in the lists that teachers and the office see */
+  studentName?: string;
   attemptNumber: number;
   submissionType: SubmissionType;
   textContent?: string | null;

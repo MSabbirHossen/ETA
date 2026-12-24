@@ -40,6 +40,7 @@ import { Course } from '../academic/course.model.js';
 import { Batch } from '../academic/batch.model.js';
 import { Enrollment } from '../academic/enrollment.model.js';
 import { resolveAcademicAccess, scopedIdFilter } from '../../common/academic-access.js';
+import { withStudentNames } from '../../common/people.js';
 import { containsText } from '../../common/text.js';
 
 function toIdString(val: unknown): string {
@@ -388,6 +389,11 @@ export class AssessmentService {
     if (dto.attemptsAllowed) assessment.attemptsAllowed = dto.attemptsAllowed;
     if (dto.shuffleQuestions !== undefined) assessment.shuffleQuestions = dto.shuffleQuestions;
     if (dto.shuffleOptions !== undefined) assessment.shuffleOptions = dto.shuffleOptions;
+    if (dto.negativeMarking !== undefined) assessment.negativeMarking = dto.negativeMarking;
+    if (dto.negativeMarksPerQuestion !== undefined)
+      assessment.negativeMarksPerQuestion = dto.negativeMarksPerQuestion;
+    if (dto.resultReleasePolicy) assessment.resultReleasePolicy = dto.resultReleasePolicy;
+    if (dto.assessmentType) assessment.assessmentType = dto.assessmentType;
     if (dto.opensAt) assessment.opensAt = new Date(dto.opensAt);
     if (dto.dueAt) assessment.dueAt = new Date(dto.dueAt);
     if (dto.closesAt !== undefined)
@@ -541,19 +547,33 @@ export class AssessmentService {
       questionIds = stableShuffle(questionIds, randomUUID(), (id) => id);
     }
 
-    const newAttempt = await AssessmentAttemptModel.create({
-      assessmentId: assessment._id,
-      studentId: new Types.ObjectId(studentId),
-      batchId: assessment.batchId,
-      attemptNumber,
-      startedAt: now,
-      expiresAt,
-      status: 'IN_PROGRESS',
-      gradingStatus: 'PENDING',
-      answers: [],
-      questionOrder: questionIds,
-      totalMarks: assessment.totalMarks,
-    });
+    let newAttempt;
+    try {
+      newAttempt = await AssessmentAttemptModel.create({
+        assessmentId: assessment._id,
+        studentId: new Types.ObjectId(studentId),
+        batchId: assessment.batchId,
+        attemptNumber,
+        startedAt: now,
+        expiresAt,
+        status: 'IN_PROGRESS',
+        gradingStatus: 'PENDING',
+        answers: [],
+        questionOrder: questionIds,
+        totalMarks: assessment.totalMarks,
+      });
+    } catch (err) {
+      // Two starts at the same moment (a double click, two tabs) share one attempt.
+      if ((err as { code?: number }).code !== 11000) throw err;
+      const started = await AssessmentAttemptModel.findOne({
+        assessmentId: assessment._id,
+        studentId: new Types.ObjectId(studentId),
+        attemptNumber,
+        status: 'IN_PROGRESS',
+      });
+      if (!started) throw err;
+      newAttempt = started;
+    }
 
     return this.buildSafeAttemptView(newAttempt, assessment);
   }
@@ -805,6 +825,21 @@ export class AssessmentService {
     return toStudentAttempt(attempt, assessment);
   }
 
+  /** Every attempt the student has made; marks stay hidden until they are released */
+  async listStudentAttempts(studentId: string): Promise<IAssessmentAttempt[]> {
+    const mine = { studentId: new Types.ObjectId(studentId) };
+    await this.finalizeExpiredAttempts(mine);
+
+    const attempts = await AssessmentAttemptModel.find(mine).sort({ startedAt: -1 });
+    const assessments = await AssessmentModel.find({
+      _id: { $in: attempts.map((attempt) => attempt.assessmentId) },
+    });
+    const byId = new Map(assessments.map((assessment) => [assessment._id.toString(), assessment]));
+    return attempts.map((attempt) =>
+      toStudentAttempt(attempt, byId.get(attempt.assessmentId.toString()) ?? null)
+    );
+  }
+
   async listAssessmentAttempts(
     actorId: string,
     actorRoles: UserRole[],
@@ -828,7 +863,10 @@ export class AssessmentService {
       assessmentId: new Types.ObjectId(assessmentId),
     }).sort({ startedAt: -1 });
 
-    return attempts.map(toIAssessmentAttempt);
+    return withStudentNames(
+      attempts.map(toIAssessmentAttempt),
+      attempts.map((attempt) => attempt.studentId)
+    );
   }
 
   private async buildSafeAttemptView(
@@ -853,6 +891,7 @@ export class AssessmentService {
       .filter((q): q is ISafeQuestion => q !== null);
 
     return {
+      serverTime: new Date(),
       attempt: toIAssessmentAttempt(attempt),
       assessment: {
         id: assessment._id.toString(),

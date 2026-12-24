@@ -137,6 +137,8 @@ export interface IAssessmentAttempt {
   id: string;
   assessmentId: string;
   studentId: string;
+  /** Only in the lists that teachers and the office see */
+  studentName?: string;
   batchId: string;
   attemptNumber: number;
   startedAt: string | Date;
@@ -181,6 +183,8 @@ export interface ISafeAssessmentAttemptView {
     resultReleasePolicy: ResultReleasePolicy;
   };
   questions: ISafeQuestion[];
+  /** The server's clock, so that a wrong clock on the student's device does not change the time left */
+  serverTime?: string | Date;
 }
 
 // DTOs

@@ -1038,7 +1038,7 @@ export class GradebookService {
 
     const results = await GradeResult.find(query)
       .populate('courseId', 'title code')
-      .populate('batchId', 'name code')
+      .populate('batchId', 'batchName batchCode')
       .lean();
 
     return results as unknown as IStudentGradeResult[];

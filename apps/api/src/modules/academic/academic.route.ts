@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { academicController } from './academic.controller';
-import { authenticate } from '../../middleware/auth.js';
+import { authenticate, optionalAuthenticate } from '../../middleware/auth.js';
 import { requirePermissions, requireRoles } from '../../middleware/rbac.js';
 import { validateBody } from '../../middleware/validate.js';
 import {
@@ -25,8 +25,8 @@ const router = Router();
 // =========================================================================
 // PROGRAMS — /api/v1/programs (PRD §13, §58)
 // =========================================================================
-router.get('/programs', (req, res, next) => academicController.listPrograms(req, res, next));
-router.get('/programs/:idOrSlug', (req, res, next) =>
+router.get('/programs', optionalAuthenticate, (req, res, next) => academicController.listPrograms(req, res, next));
+router.get('/programs/:idOrSlug', optionalAuthenticate, (req, res, next) =>
   academicController.getProgram(req, res, next),
 );
 router.post(
@@ -53,8 +53,8 @@ router.delete(
 // =========================================================================
 // COURSES — /api/v1/courses (PRD §14, §58)
 // =========================================================================
-router.get('/courses', (req, res, next) => academicController.listCourses(req, res, next));
-router.get('/courses/:idOrSlug', (req, res, next) => academicController.getCourse(req, res, next));
+router.get('/courses', optionalAuthenticate, (req, res, next) => academicController.listCourses(req, res, next));
+router.get('/courses/:idOrSlug', optionalAuthenticate, (req, res, next) => academicController.getCourse(req, res, next));
 router.post(
   '/courses',
   authenticate,

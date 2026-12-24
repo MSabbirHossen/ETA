@@ -208,6 +208,15 @@ export class AssessmentController {
     }
   }
 
+  static async listMyAttempts(req: Request, res: Response, next: NextFunction) {
+    try {
+      if (!req.user) throw new UnauthorizedError();
+      return sendSuccess(res, await assessmentService.listStudentAttempts(req.user._id.toString()));
+    } catch (err) {
+      next(err);
+    }
+  }
+
   static async listCohortAttempts(req: Request, res: Response, next: NextFunction) {
     try {
       if (!req.user) throw new UnauthorizedError();

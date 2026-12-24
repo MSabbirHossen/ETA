@@ -91,7 +91,7 @@ export class AdmissionService {
 
     if (!getEnv().FEATURE_PRIVATE_FILE_UPLOADS && dto.documents && dto.documents.length > 0) {
       throw new PrivateFileUploadsDisabledError(
-        'Admission document uploads are disabled during the controlled beta phase.'
+        'File uploads are not available yet.'
       );
     }
 
@@ -198,7 +198,7 @@ export class AdmissionService {
     if (dto.documents) {
       if (!getEnv().FEATURE_PRIVATE_FILE_UPLOADS && dto.documents.length > 0) {
         throw new PrivateFileUploadsDisabledError(
-          'Admission document uploads are disabled during the controlled beta phase.'
+          'File uploads are not available yet.'
         );
       }
       application.documents = dto.documents as any;
@@ -236,7 +236,7 @@ export class AdmissionService {
     if (dto?.documents) {
       if (!getEnv().FEATURE_PRIVATE_FILE_UPLOADS && dto.documents.length > 0) {
         throw new PrivateFileUploadsDisabledError(
-          'Admission document uploads are disabled during the controlled beta phase.'
+          'File uploads are not available yet.'
         );
       }
       application.documents = dto.documents;
@@ -285,7 +285,7 @@ export class AdmissionService {
     const applications = await AdmissionApplication.find({ applicantId })
       .populate('programId', 'name category status')
       .populate('courseId', 'title code level')
-      .populate('batchId', 'name code startDate endDate')
+      .populate('batchId', 'batchName batchCode startDate endDate')
       .sort({ createdAt: -1 });
 
     return applications.map((app) => sanitizeForApplicant(app));
@@ -301,7 +301,7 @@ export class AdmissionService {
     const application = await AdmissionApplication.findById(applicationId)
       .populate('programId', 'name category status')
       .populate('courseId', 'title code level')
-      .populate('batchId', 'name code startDate endDate')
+      .populate('batchId', 'batchName batchCode startDate endDate')
       .populate('applicantId', 'name email avatarUrl phone');
 
     if (!application) {
@@ -355,7 +355,7 @@ export class AdmissionService {
       AdmissionApplication.find(query)
         .populate('programId', 'name category status')
         .populate('courseId', 'title code level')
-        .populate('batchId', 'name code startDate endDate')
+        .populate('batchId', 'batchName batchCode startDate endDate')
         .populate('applicantId', 'name email avatarUrl')
         .sort({ submittedAt: -1, createdAt: -1 })
         .skip(skip)

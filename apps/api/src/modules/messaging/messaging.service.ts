@@ -168,7 +168,7 @@ export class MessagingService {
   ): Promise<{ conversation: IConversation; initialMessage: IMessage }> {
     if (!getEnv().FEATURE_PRIVATE_FILE_UPLOADS && dto.attachments && dto.attachments.length > 0) {
       throw new PrivateFileUploadsDisabledError(
-        'Message file attachments are disabled during the controlled beta phase.'
+        'File uploads are not available yet.'
       );
     }
 
@@ -345,7 +345,7 @@ export class MessagingService {
   ): Promise<IMessage> {
     if (!getEnv().FEATURE_PRIVATE_FILE_UPLOADS && dto.attachments && dto.attachments.length > 0) {
       throw new PrivateFileUploadsDisabledError(
-        'Message file attachments are disabled during the controlled beta phase.'
+        'File uploads are not available yet.'
       );
     }
 

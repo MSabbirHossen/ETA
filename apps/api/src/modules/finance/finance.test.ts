@@ -227,6 +227,7 @@ vi.mock('../academic/batch.model', () => ({
 vi.mock('../academic/enrollment.model', () => ({
   Enrollment: {
     find: vi.fn(),
+    findOne: vi.fn(() => ({ select: () => ({ lean: async () => null }) })),
     findById: vi.fn(),
     findByIdAndUpdate: vi.fn(),
   },

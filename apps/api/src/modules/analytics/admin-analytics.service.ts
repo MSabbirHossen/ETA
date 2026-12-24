@@ -1,3 +1,4 @@
+import { getEnv } from '../../config/env.js';
 import mongoose from 'mongoose';
 import { UserStatus, AdmissionStatus, AttendanceSessionStatus, SubmissionStatus,
   UserRole,
@@ -191,7 +192,7 @@ export class AdminAnalyticsService {
     for (const p of completedPayments) {
       currencyCounts.set(p.currency, (currencyCounts.get(p.currency) ?? 0) + 1);
     }
-    const currency = [...currencyCounts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'USD';
+    const currency = [...currencyCounts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? getEnv().DEFAULT_CURRENCY;
     let grossRevenueMinor = 0;
     for (const p of completedPayments) {
       if (p.currency === currency) grossRevenueMinor += p.amountMinor;

@@ -26,7 +26,6 @@ export interface PdfRect {
 }
 
 export function canRenderInPdf(...values: string[]): boolean {
-  // eslint-disable-next-line no-control-regex
   return values.every((value) => /^[\x20-\x7e\xa0-\xff\u2013\u2014\u2018\u2019\u201c\u201d]*$/.test(value));
 }
 

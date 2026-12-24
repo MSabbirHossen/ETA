@@ -26,7 +26,7 @@ router.use('/ai', (_req, res, next) => {
       success: false,
       error: {
         code: 'AI_SERVICES_DISABLED',
-        message: 'Educational AI ("Ask ETA") services are currently disabled for maintenance.',
+        message: 'Ask ETA is switched off at the moment.',
       },
     });
   }

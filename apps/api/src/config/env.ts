@@ -115,6 +115,9 @@ const envSchema = z
       z.string().min(16, 'CRON_SECRET must be at least 16 characters for entropy').optional(),
     ),
 
+    // Used for a fee record that names no currency of its own
+    DEFAULT_CURRENCY: z.string().regex(/^[A-Z]{3}$/).default('BDT'),
+
     // Private Document & File Upload Policy — PRD §103, §104
     FEATURE_PRIVATE_FILE_UPLOADS: envFlag(false),
   })
@@ -123,7 +126,7 @@ const envSchema = z
       ctx.addIssue({
         code: 'custom',
         path: ['FEATURE_PRIVATE_FILE_UPLOADS'],
-        message: 'FEATURE_PRIVATE_FILE_UPLOADS cannot be true: private storage provider (S3/R2) is not yet configured for beta. Keep false.',
+        message: 'FEATURE_PRIVATE_FILE_UPLOADS cannot be true: private storage provider (S3/R2) is not yet configured. Keep false.',
       });
     }
 

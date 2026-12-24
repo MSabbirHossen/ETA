@@ -299,7 +299,7 @@ describe('Phase 14 — Analytics Engine, Reports & Exports', () => {
       expect(student?.attendanceRate).toBe(0);
       expect(student?.missingAssignmentsCount).toBe(2);
       expect(student?.reasons.length).toBeGreaterThanOrEqual(2);
-      expect(student?.reasons.some((r) => r.includes('Attendance rate'))).toBe(true);
+      expect(student?.reasons.some((r) => r.includes('Attendance is'))).toBe(true);
       expect(student?.reasons.some((r) => r.includes('overdue assignments'))).toBe(true);
     });
   });

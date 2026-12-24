@@ -116,7 +116,7 @@ export class CertificateEligibilityService {
           : `Course progress below required threshold (${progress}% < ${minProgress}%)`,
       });
       if (!isProgressSatisfied) {
-        reasons.push(`Course progress (${progress}%) is below minimum requirement (${minProgress}%).`);
+        reasons.push(`Course progress is ${progress}% and must be ${minProgress}%. Mark the enrolment as completed when the student has finished.`);
       }
 
       // Payment Check — Authoritative Finance Module Integration (PRD §50)

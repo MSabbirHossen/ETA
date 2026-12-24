@@ -252,7 +252,7 @@ export class NotificationDispatcher {
       priority: NotificationPriority.NORMAL,
       sourceType: 'ClassSession',
       sourceId: classSession._id,
-      actionUrl: '/student/classes',
+      actionUrl: '/student/dashboard',
       sendEmail: false,
     });
   }
@@ -276,7 +276,7 @@ export class NotificationDispatcher {
       priority: NotificationPriority.IMPORTANT,
       sourceType: 'ClassSession',
       sourceId: classSession._id,
-      actionUrl: '/student/classes',
+      actionUrl: '/student/dashboard',
       sendEmail: true,
     });
   }
@@ -489,7 +489,7 @@ export class NotificationDispatcher {
       recipientUserIds,
       type: NotificationType.ANNOUNCEMENT_PUBLISHED,
       category: NotificationCategory.ANNOUNCEMENT,
-      title: `Notice: ${announcement.title}`,
+      title: announcement.title,
       body: announcement.summary || announcement.body.substring(0, 150),
       priority,
       sourceType: 'Announcement',

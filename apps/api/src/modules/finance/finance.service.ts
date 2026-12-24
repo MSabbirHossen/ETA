@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { getEnv } from '../../config/env.js';
 import mongoose from 'mongoose';
 import {
   EnrollmentStatus,
@@ -134,7 +135,7 @@ export class FinanceService {
       programId: dto.programId && mongoose.Types.ObjectId.isValid(dto.programId) ? new mongoose.Types.ObjectId(dto.programId) : undefined,
       courseId: dto.courseId && mongoose.Types.ObjectId.isValid(dto.courseId) ? new mongoose.Types.ObjectId(dto.courseId) : undefined,
       batchId: dto.batchId && mongoose.Types.ObjectId.isValid(dto.batchId) ? new mongoose.Types.ObjectId(dto.batchId) : undefined,
-      currency: dto.currency || 'USD',
+      currency: dto.currency || getEnv().DEFAULT_CURRENCY,
       items: dto.items,
       totalAmountMinor,
       effectiveFrom: new Date(dto.effectiveFrom),
@@ -269,7 +270,7 @@ export class FinanceService {
     }
 
     let lineItems = dto.lineItems || [];
-    let currency = dto.currency || 'USD';
+    let currency = dto.currency || getEnv().DEFAULT_CURRENCY;
 
     // If feeStructureId provided, snapshot items from it
     if (dto.feeStructureId && mongoose.Types.ObjectId.isValid(dto.feeStructureId)) {
@@ -344,10 +345,24 @@ export class FinanceService {
     const balanceMinor = totalAmountMinor;
     const invoiceNumber = await this.generateInvoiceNumber();
 
+    // Link a course invoice to the student's enrolment, so that paying it clears the course
+    const enrollment =
+      dto.enrollmentId && mongoose.Types.ObjectId.isValid(dto.enrollmentId)
+        ? { _id: new mongoose.Types.ObjectId(dto.enrollmentId) }
+        : course
+          ? await Enrollment.findOne({
+              studentId: dto.studentId,
+              courseId: course._id,
+              ...(batch ? { batchId: batch._id } : {}),
+            })
+              .select('_id')
+              .lean()
+          : null;
+
     const invoice = new Invoice({
       invoiceNumber,
       studentId: new mongoose.Types.ObjectId(dto.studentId),
-      enrollmentId: dto.enrollmentId && mongoose.Types.ObjectId.isValid(dto.enrollmentId) ? new mongoose.Types.ObjectId(dto.enrollmentId) : undefined,
+      enrollmentId: enrollment?._id,
       courseId: course ? course._id : undefined,
       batchId: batch ? batch._id : undefined,
       feeStructureId: dto.feeStructureId && mongoose.Types.ObjectId.isValid(dto.feeStructureId) ? new mongoose.Types.ObjectId(dto.feeStructureId) : undefined,
@@ -1165,7 +1180,7 @@ export class FinanceService {
       return {
         cleared: true,
         totalOutstandingMinor: 0,
-        currency: 'USD',
+        currency: getEnv().DEFAULT_CURRENCY,
         unpaidInvoices: [],
         reasons: [],
       };
@@ -1193,7 +1208,7 @@ export class FinanceService {
     return {
       cleared: totalOutstanding === 0,
       totalOutstandingMinor: totalOutstanding,
-      currency: invoices[0]?.currency || 'USD',
+      currency: invoices[0]?.currency || getEnv().DEFAULT_CURRENCY,
       unpaidInvoices,
       reasons,
     };
@@ -1233,7 +1248,7 @@ export class FinanceService {
       totalOutstandingMinor: stats?.totalOutstandingMinor || 0,
       totalRefundedMinor: stats?.totalRefundedMinor || 0,
       totalDiscountsMinor: stats?.totalDiscountsMinor || 0,
-      currency: stats?._id || 'USD',
+      currency: stats?._id || getEnv().DEFAULT_CURRENCY,
       invoicesCount: stats?.invoicesCount || 0,
       paidInvoicesCount: stats?.paidInvoicesCount || 0,
       overdueInvoicesCount: stats?.overdueInvoicesCount || 0,

@@ -268,7 +268,7 @@ describe('CalendarService Integration & Aggregation', () => {
       })
     );
     expect(response.total).toBe(1);
-    expect(response.events[0].title).toBe('Assignment Due: Child Science Project');
+    expect(response.events[0].title).toBe('Child Science Project');
   });
 
   it('rejects guardian calendar query if link is pending or revoked', async () => {
@@ -334,6 +334,6 @@ describe('CalendarService Integration & Aggregation', () => {
     );
 
     expect(response.events[0].status).toBe('cancelled');
-    expect(response.events[0].actionUrl).toBe('/student/classes');
+    expect(response.events[0].actionUrl).toBe('/student/dashboard');
   });
 });

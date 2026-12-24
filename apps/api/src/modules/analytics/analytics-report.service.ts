@@ -32,7 +32,10 @@ export class AnalyticsReportService {
     actor: { id: string; name?: string; role: UserRole }
   ): Promise<IReportResult> {
     const fromDate = filter.from ? new Date(filter.from) : undefined;
-    const toDate = filter.to ? new Date(filter.to) : undefined;
+    // A plain date means the whole of that day
+    const toDate = filter.to
+      ? new Date(filter.to.length === 10 ? `${filter.to}T23:59:59.999Z` : filter.to)
+      : undefined;
     const courseId = filter.courseId && mongoose.Types.ObjectId.isValid(filter.courseId)
       ? new mongoose.Types.ObjectId(filter.courseId)
       : undefined;
@@ -490,7 +493,7 @@ export class AnalyticsReportService {
     }
 
     const apps = await AdmissionApplication.find(q)
-      .populate('programId', 'title')
+      .populate('programId', 'name')
       .sort({ createdAt: -1 })
       .lean();
 
@@ -501,7 +504,7 @@ export class AnalyticsReportService {
       applicationNumber: a.applicationNumber,
       applicantName: a.personalInfo?.fullName || 'Applicant',
       applicantEmail: a.personalInfo?.email || 'N/A',
-      programTitle: a.programId?.title || 'Program',
+      programTitle: a.programId?.name || 'Program',
       status: a.status,
       submittedAt: a.submittedAt ? new Date(a.submittedAt).toISOString().split('T')[0] : 'Draft',
     }));
