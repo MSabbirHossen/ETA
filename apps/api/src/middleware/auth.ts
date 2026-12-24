@@ -2,7 +2,7 @@ import type { Request, Response, NextFunction } from 'express';
 import mongoose from 'mongoose';
 import { admin } from '../config/firebase.js';
 import { User, type UserDocument } from '../modules/users/user.model.js';
-import { UnauthorizedError, ForbiddenError } from '../common/errors.js';
+import { UnauthorizedError, ForbiddenError, ServiceUnavailableError } from '../common/errors.js';
 import { UserStatus, UserRole } from '@eta/types';
 import { toValidObjectId } from '@eta/utils';
 
@@ -27,9 +27,8 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
     let decodedToken;
     try {
       decodedToken = await admin.auth().verifyIdToken(token);
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Invalid token';
-      throw new UnauthorizedError(`Authentication failed: ${message}`);
+    } catch {
+      throw new UnauthorizedError('Your session is invalid or has expired. Please sign in again.');
     }
 
     req.auth = {
@@ -68,6 +67,8 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
       } as unknown as UserDocument;
       next();
       return;
+    } else {
+      throw new ServiceUnavailableError('The service is temporarily unavailable. Please try again shortly.');
     }
 
     if (!user) {

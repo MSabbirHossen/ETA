@@ -293,7 +293,7 @@ describe('CMS Module (PRD §51)', () => {
       const homeData = await CMSService.getPublicHomeData();
 
       // Check dynamic resolution
-      expect(homeData.statistics[0].value).toBe('1,542+');
+      expect(homeData.statistics[0].value).toBe('1,542');
 
       // Check course projection
       expect(homeData.featuredCourses).toHaveLength(1);

@@ -1,18 +1,32 @@
 import { test, expect } from '@playwright/test';
 
-test.describe('PWA & Offline Fallback — PRD §96, §104', () => {
-  test('manifest.json serves valid Web App Manifest', async ({ request }) => {
-    const res = await request.get('/manifest.json');
-    expect(res.status()).toBe(200);
-    const data = await res.json();
-    expect(data.name).toMatch(/Exploratory Training Academy|ETA/i);
-    expect(data.display).toBe('standalone');
-    expect(data.icons).toBeDefined();
-    expect(data.icons.length).toBeGreaterThan(0);
-  });
+test('the web app manifest can be installed', async ({ request }) => {
+  const manifest = await (await request.get('/site.webmanifest')).json();
+  expect(manifest).toMatchObject({ short_name: 'ETA', display: 'standalone' });
+  expect(manifest.icons.length).toBeGreaterThan(0);
+});
 
-  test('offline fallback page renders clean offline notification banner', async ({ page }) => {
-    await page.goto('/offline');
-    await expect(page.locator('body')).toContainText(/Offline|Connection|Network/i);
+test('the service worker shows the offline page and stores no API answers', async ({ page, context }) => {
+  // Any plain file of the site: in development the pages themselves remove the service worker
+  await page.goto('/robots.txt');
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    await navigator.serviceWorker.ready;
+    if (!navigator.serviceWorker.controller) {
+      await new Promise((resolve) => navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true }));
+    }
+    await fetch('/api/v1/courses').catch(() => undefined);
   });
+  const stored = await page.evaluate(async () => {
+    const urls: string[] = [];
+    for (const name of await caches.keys()) urls.push(...(await (await caches.open(name)).keys()).map((item) => item.url));
+    return urls;
+  });
+  expect(stored.some((url) => url.endsWith('/offline'))).toBe(true);
+  expect(stored.filter((url) => url.includes('/api/'))).toEqual([]);
+
+  await context.setOffline(true);
+  await page.goto('/courses');
+  await expect(page.getByText('You are offline').first()).toBeVisible();
+  await context.setOffline(false);
 });

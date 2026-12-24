@@ -115,15 +115,7 @@ describe('Audit Log Immutability & Route Surface Security — PRD §56, Phase 19
 
       // Simulate execution of save hook on existing document (isNew === false)
       const mockDoc = { isNew: false };
-      let capturedError: Error | null = null;
-      const next = (err?: Error) => {
-        if (err) capturedError = err;
-      };
-
-      customSaveHook.call(mockDoc, next);
-
-      expect(capturedError).not.toBeNull();
-      expect(capturedError?.message).toContain('Audit logs are append-only and cannot be modified');
+      expect(() => customSaveHook.call(mockDoc)).toThrow('Audit logs are append-only and cannot be modified');
     });
 
     it('schema pre hooks block updateOne, updateMany, and findOneAndUpdate', () => {
@@ -132,15 +124,7 @@ describe('Audit Log Immutability & Route Surface Security — PRD §56, Phase 19
         const customUpdateHook = hooks.find((h: any) => h.fn.toString().includes('Audit logs are immutable'))?.fn;
         expect(customUpdateHook).toBeDefined();
 
-        let capturedError: Error | null = null;
-        const next = (err?: Error) => {
-          if (err) capturedError = err;
-        };
-
-        customUpdateHook.call({}, next);
-
-        expect(capturedError).not.toBeNull();
-        expect(capturedError?.message).toContain('Audit logs are immutable. Update operations are prohibited');
+        expect(() => customUpdateHook.call({})).toThrow('Audit logs are immutable. Update operations are prohibited');
       }
     });
 
@@ -150,15 +134,7 @@ describe('Audit Log Immutability & Route Surface Security — PRD §56, Phase 19
         const customDeleteHook = hooks.find((h: any) => h.fn.toString().includes('Audit logs cannot be deleted'))?.fn;
         expect(customDeleteHook).toBeDefined();
 
-        let capturedError: Error | null = null;
-        const next = (err?: Error) => {
-          if (err) capturedError = err;
-        };
-
-        customDeleteHook.call({}, next);
-
-        expect(capturedError).not.toBeNull();
-        expect(capturedError?.message).toContain('Audit logs cannot be deleted through standard application flow');
+        expect(() => customDeleteHook.call({})).toThrow('Audit logs cannot be deleted through standard application flow');
       }
     });
   });

@@ -60,9 +60,8 @@ describe('Auth Security Boundary & Production E2E Isolation — PRD §9.3, §104
 
       expect(errorThrown).not.toBeNull();
       expect(errorThrown.code).toBe('UNAUTHORIZED');
-      expect(errorThrown.message).toContain(
-        'Authentication failed: Firebase token signature invalid',
-      );
+      // The provider's reason stays out of the response
+      expect(errorThrown.message).toContain('Your session is invalid or has expired');
       expect(req.user).toBeUndefined();
     });
 

@@ -3,6 +3,7 @@ import { CertificateController } from './certificate.controller.js';
 import { authenticate } from '../../middleware/auth.js';
 import { requirePermissions } from '../../middleware/rbac.js';
 import { Permission } from '@eta/types';
+import { lookupRateLimit } from '../../middleware/rate-limit.js';
 
 const router = Router();
 
@@ -11,11 +12,13 @@ const router = Router();
 // ============================================================================
 router.get(
   '/verify/:code',
+  lookupRateLimit,
   CertificateController.verifyCertificate
 );
 
 router.get(
   '/artifact/:verificationCode',
+  lookupRateLimit,
   CertificateController.getArtifactByCode
 );
 
@@ -34,18 +37,6 @@ router.get(
   authenticate,
   requirePermissions(Permission.CERTIFICATE_VIEW_SELF),
   CertificateController.getStudentCertificates
-);
-
-router.get(
-  '/:id/download',
-  authenticate,
-  CertificateController.downloadCertificate
-);
-
-router.get(
-  '/:id',
-  authenticate,
-  CertificateController.getCertificateById
 );
 
 // ============================================================================
@@ -91,6 +82,19 @@ router.get(
   authenticate,
   requirePermissions(Permission.CERTIFICATE_VIEW_ANY),
   CertificateController.listCertificates
+);
+
+// Parameter routes go last so they do not swallow fixed paths such as /eligibility
+router.get(
+  '/:id/download',
+  authenticate,
+  CertificateController.downloadCertificate
+);
+
+router.get(
+  '/:id',
+  authenticate,
+  CertificateController.getCertificateById
 );
 
 export { router as certificateRouter };

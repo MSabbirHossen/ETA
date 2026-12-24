@@ -1,12 +1,9 @@
 import { defineConfig, devices } from '@playwright/test';
 
-/**
- * Playwright E2E configuration for ETA Platform — PRD §104
- */
 export default defineConfig({
   testDir: './e2e',
-  fullyParallel: false,
-  workers: 1,
+  fullyParallel: true,
+  workers: process.env.CI ? 2 : 4,
   timeout: 60000,
   retries: 0,
   reporter: [['list'], ['html', { open: 'never' }]],

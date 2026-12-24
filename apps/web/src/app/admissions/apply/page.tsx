@@ -1,742 +1,338 @@
 "use client";
 
-import React, { useState, useEffect } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
-import { ProtectedRoute } from '../../../components/auth/ProtectedRoute';
-import { Header } from '../../../components/layout/Header';
-import { Footer } from '../../../components/layout/Footer';
-import { ETALoader } from '../../../components/brand/ETALoader';
-import { apiClient } from '../../../lib/api-client';
 import {
-  AdmissionDocumentType,
-  type IProgram,
-  type ICourse,
+  AdmissionStatus,
+  BatchStatus,
   type IBatch,
-  type IApplicationDocument,
+  type ICourse,
+  type IProgram,
+  type ISafeAdmissionApplication,
 } from '@eta/types';
-import {
-  GraduationCap,
-  User,
-  BookOpen,
-  Users,
-  FileText,
-  CheckCircle2,
-  ChevronRight,
-  ChevronLeft,
-  Save,
-  Send,
-  AlertCircle,
-  Plus,
-  Trash2,
-} from 'lucide-react';
+import { ETALoader } from '../../../components/brand/ETALoader';
+import { ProtectedRoute } from '../../../components/auth/ProtectedRoute';
+import { Page } from '../../../components/layout/Page';
+import { EmptyState } from '../../../components/ui/EmptyState';
+import { Notice, type NoticeMessage } from '../../../components/ui/Notice';
+import { PageHeading } from '../../../components/ui/PageHeading';
+import { useAuth } from '../../../context/AuthContext';
+import { useI18n } from '../../../i18n';
+import { apiClient } from '../../../lib/api-client';
 
-export default function AdmissionApplyPage() {
+const control = 'mt-1 w-full rounded-lg border border-line-strong bg-field px-3 py-2.5 text-base font-normal sm:text-sm';
+
+const EMPTY = {
+  programId: '',
+  courseId: '',
+  batchId: '',
+  fullName: '',
+  email: '',
+  phone: '',
+  dateOfBirth: '',
+  city: '',
+  country: '',
+  highestLevel: '',
+  institution: '',
+  graduationYear: '',
+  gradeOrGpa: '',
+  guardianName: '',
+  guardianPhone: '',
+  guardianEmail: '',
+  relationship: 'LEGAL_GUARDIAN',
+};
+type Form = typeof EMPTY;
+
+/** The API fills in the linked record in lists and gives only its ID elsewhere */
+const idOf = (value: unknown): string =>
+  typeof value === 'string' ? value : ((value as { _id?: string } | null)?._id ?? '');
+const filled = (value: string) => value.trim() || undefined;
+
+function toPayload(form: Form) {
+  return {
+    programId: form.programId,
+    courseId: form.courseId,
+    batchId: form.batchId,
+    personalInfo: {
+      fullName: filled(form.fullName),
+      email: filled(form.email),
+      phone: filled(form.phone),
+      dateOfBirth: filled(form.dateOfBirth),
+      address: { city: filled(form.city), country: filled(form.country) },
+    },
+    education: {
+      highestLevel: filled(form.highestLevel),
+      institution: filled(form.institution),
+      graduationYear: form.graduationYear ? Number(form.graduationYear) : undefined,
+      gradeOrGpa: filled(form.gradeOrGpa),
+    },
+    guardianInfo:
+      filled(form.guardianName) && filled(form.guardianPhone)
+        ? {
+            name: filled(form.guardianName),
+            phone: filled(form.guardianPhone),
+            email: filled(form.guardianEmail),
+            relationship: form.relationship,
+          }
+        : undefined,
+  };
+}
+
+function fromDraft(draft: ISafeAdmissionApplication): Partial<Form> {
+  const { personalInfo, education, guardianInfo } = draft;
+  return {
+    programId: idOf(draft.programId),
+    courseId: idOf(draft.courseId),
+    batchId: idOf(draft.batchId),
+    fullName: personalInfo?.fullName ?? '',
+    email: personalInfo?.email ?? '',
+    phone: personalInfo?.phone ?? '',
+    dateOfBirth: personalInfo?.dateOfBirth ? String(personalInfo.dateOfBirth).slice(0, 10) : '',
+    city: personalInfo?.address?.city ?? '',
+    country: personalInfo?.address?.country ?? '',
+    highestLevel: education?.highestLevel ?? '',
+    institution: education?.institution ?? '',
+    graduationYear: education?.graduationYear ? String(education.graduationYear) : '',
+    gradeOrGpa: education?.gradeOrGpa ?? '',
+    guardianName: guardianInfo?.name ?? '',
+    guardianPhone: guardianInfo?.phone ?? '',
+    guardianEmail: guardianInfo?.email ?? '',
+    relationship: guardianInfo?.relationship ?? 'LEGAL_GUARDIAN',
+  };
+}
+
+function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+  return (
+    <fieldset className="grid gap-x-10 gap-y-4 border-b border-line py-8 first:pt-0 lg:grid-cols-[14rem_1fr]">
+      <div>
+        <legend className="contents">
+          <span className="text-lg font-semibold">{title}</span>
+        </legend>
+        {hint && <p className="mt-1 text-sm text-ink-2">{hint}</p>}
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">{children}</div>
+    </fieldset>
+  );
+}
+
+function ApplicationForm() {
+  const { t, formatDate } = useI18n();
+  const { user } = useAuth();
   const router = useRouter();
-  const [currentStep, setCurrentStep] = useState(1);
-  const [loading, setLoading] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
-
-  // Academic Structure
+  const [form, setForm] = useState<Form>(EMPTY);
+  const [draftId, setDraftId] = useState<string | null>(null);
   const [programs, setPrograms] = useState<IProgram[]>([]);
   const [courses, setCourses] = useState<ICourse[]>([]);
   const [batches, setBatches] = useState<IBatch[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<NoticeMessage | null>(null);
 
-  // Form State
-  const [applicationId, setApplicationId] = useState<string | null>(null);
-  const [programId, setProgramId] = useState('');
-  const [courseId, setCourseId] = useState('');
-  const [batchId, setBatchId] = useState('');
-
-  const [personalInfo, setPersonalInfo] = useState({
-    fullName: '',
-    email: '',
-    phone: '',
-    dateOfBirth: '',
-    gender: 'prefer_not_to_say',
-    nationalId: '',
-    address: {
-      street: '',
-      city: '',
-      state: '',
-      postalCode: '',
-      country: '',
-    },
-  });
-
-  const [education, setEducation] = useState({
-    highestLevel: 'HIGH_SCHOOL',
-    institution: '',
-    graduationYear: 2024,
-    gradeOrGpa: '',
-    major: '',
-  });
-
-  const [guardianInfo, setGuardianInfo] = useState({
-    name: '',
-    relationship: 'PARENT',
-    phone: '',
-    email: '',
-    occupation: '',
-  });
-
-  const [documents, setDocuments] = useState<IApplicationDocument[]>([
-    {
-      title: 'National ID or Passport Copy',
-      type: AdmissionDocumentType.ID_PROOF,
-      url: 'https://docs.eta.edu/samples/id_proof.pdf',
-    },
-  ]);
-
-  const [newDocTitle, setNewDocTitle] = useState('');
-  const [newDocType, setNewDocType] = useState<AdmissionDocumentType>(AdmissionDocumentType.CERTIFICATE);
-  const [newDocUrl, setNewDocUrl] = useState('');
-
-  // Fetch Academic Target Options
   useEffect(() => {
-    let isMounted = true;
-    const fetchAcademicData = async () => {
-      try {
-        const [progRes, courseRes, batchRes] = await Promise.all([
-          apiClient.get<IProgram[]>('/programs').catch(() => []),
-          apiClient.get<ICourse[]>('/courses').catch(() => []),
-          apiClient.get<IBatch[]>('/batches').catch(() => []),
-        ]);
-
-        if (isMounted) {
-          setPrograms(progRes || []);
-          setCourses(courseRes || []);
-          setBatches(batchRes || []);
-
-          if (progRes && progRes.length > 0) setProgramId(progRes[0]._id);
-          if (courseRes && courseRes.length > 0) setCourseId(courseRes[0]._id);
-          if (batchRes && batchRes.length > 0) setBatchId(batchRes[0]._id);
+    let active = true;
+    Promise.all([
+      apiClient.get<IProgram[]>('/programs?limit=100'),
+      apiClient.get<ICourse[]>('/courses?limit=100'),
+      apiClient.get<IBatch[]>('/batches?limit=100'),
+      apiClient.get<ISafeAdmissionApplication[]>('/admissions/me'),
+    ])
+      .then(([programList, courseList, batchList, applications]) => {
+        if (!active) return;
+        const now = Date.now();
+        const open = (batchList ?? []).filter(
+          (batch) =>
+            new Date(batch.enrollmentEnd).getTime() >= now &&
+            (batch.status === BatchStatus.UPCOMING || batch.status === BatchStatus.ACTIVE),
+        );
+        setPrograms(programList ?? []);
+        setBatches(open);
+        setCourses((courseList ?? []).filter((course) => open.some((batch) => idOf(batch.courseId) === course._id)));
+        const draft = (applications ?? []).find((item) => item.status === AdmissionStatus.DRAFT);
+        if (draft?._id) {
+          setDraftId(draft._id);
+          setForm((current) => ({ ...current, ...fromDraft(draft) }));
         }
-      } catch (err: unknown) {
-        if (isMounted) {
-          const e = err as { message?: string };
-          setErrorMessage(e.message || 'Failed to load admission targets');
-        }
-      } finally {
-        if (isMounted) setLoading(false);
-      }
-    };
-    fetchAcademicData();
+      })
+      .catch((err: Error) => active && setNotice({ type: 'error', text: err.message }))
+      .finally(() => active && setLoading(false));
     return () => {
-      isMounted = false;
+      active = false;
     };
   }, []);
 
-  // Filter courses for selected program
-  const filteredCourses = courses.filter(
-    (c) =>
-      !c.programId ||
-      c.programId === programId ||
-      (typeof c.programId === 'object' &&
-        c.programId !== null &&
-        (c.programId as unknown as { _id: string })._id === programId)
-  );
+  // The account already knows the name and email, so only a different one has to be typed
+  const values: Form = { ...form, fullName: form.fullName || (user?.name ?? ''), email: form.email || (user?.email ?? '') };
+  const set = (change: Partial<Form>) => setForm((current) => ({ ...current, ...change }));
 
-  // Filter batches for selected course
-  const filteredBatches = batches.filter(
-    (b) =>
-      b.courseId === courseId ||
-      (typeof b.courseId === 'object' &&
-        b.courseId !== null &&
-        (b.courseId as unknown as { _id: string })._id === courseId)
-  );
-
-  const handleAddDocument = () => {
-    if (!newDocTitle.trim() || !newDocUrl.trim()) return;
-    setDocuments([
-      ...documents,
-      {
-        title: newDocTitle.trim(),
-        type: newDocType,
-        url: newDocUrl.trim(),
-      },
-    ]);
-    setNewDocTitle('');
-    setNewDocUrl('');
+  const chooseCourse = (courseId: string) => {
+    const options = batches.filter((batch) => idOf(batch.courseId) === courseId);
+    set({
+      courseId,
+      batchId: options.length === 1 ? options[0]._id : '',
+      programId: idOf(courses.find((course) => course._id === courseId)?.programId) || (programs.length === 1 ? programs[0]._id : ''),
+    });
   };
 
-  const handleRemoveDocument = (index: number) => {
-    setDocuments(documents.filter((_, i) => i !== index));
+  const save = async () => {
+    const payload = toPayload(values);
+    if (draftId) {
+      await apiClient.patch(`/admissions/${draftId}/draft`, payload);
+      return { id: draftId, payload };
+    }
+    const created = await apiClient.post<ISafeAdmissionApplication>('/admissions/draft', payload);
+    const id = created._id ?? '';
+    setDraftId(id);
+    return { id, payload };
   };
 
-  const handleSaveDraft = async () => {
+  const run = async (action: () => Promise<void>) => {
+    setSaving(true);
+    setNotice(null);
     try {
-      setSubmitting(true);
-      setErrorMessage(null);
-
-      const payload = {
-        programId,
-        courseId,
-        batchId,
-        personalInfo,
-        education,
-        guardianInfo,
-        documents,
-      };
-
-      if (!applicationId) {
-        const created = await apiClient.post<{ _id?: string }>('/admissions/draft', payload);
-        if (created?._id) setApplicationId(created._id);
-      } else {
-        await apiClient.patch(`/admissions/${applicationId}/draft`, payload);
-      }
-
-      setSuccessMessage('Application draft saved successfully. You can return anytime.');
-      setTimeout(() => setSuccessMessage(null), 4000);
-    } catch (err: unknown) {
-      const e = err as { message?: string };
-      setErrorMessage(e.message || 'Failed to save application draft');
+      await action();
+    } catch (err) {
+      setNotice({ type: 'error', text: err instanceof Error ? err.message : t('common.error') });
+      window.scrollTo({ top: 0 });
     } finally {
-      setSubmitting(false);
+      setSaving(false);
     }
   };
 
-  const handleSubmitFinal = async () => {
-    try {
-      setSubmitting(true);
-      setErrorMessage(null);
+  const saveDraft = () =>
+    run(async () => {
+      await save();
+      setNotice({ type: 'success', text: t('site.draftSaved') });
+      window.scrollTo({ top: 0 });
+    });
 
-      let targetAppId = applicationId;
-      const payload = {
-        programId,
-        courseId,
-        batchId,
-        personalInfo,
-        education,
-        guardianInfo,
-        documents,
-      };
-
-      if (!targetAppId) {
-        const created = await apiClient.post<{ _id?: string }>('/admissions/draft', payload);
-        if (created?._id) {
-          targetAppId = created._id;
-          setApplicationId(created._id);
-        }
-      } else {
-        await apiClient.patch(`/admissions/${targetAppId}/draft`, payload);
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    run(async () => {
+      if (Boolean(filled(values.guardianName)) !== Boolean(filled(values.guardianPhone))) {
+        throw new Error(t('site.guardianIncomplete'));
       }
-
-      await apiClient.post(`/admissions/${targetAppId}/submit`, payload);
-      setSuccessMessage('Application submitted successfully! Redirecting to applications dashboard...');
-      setTimeout(() => {
-        router.push('/admissions/my-applications');
-      }, 1500);
-    } catch (err: unknown) {
-      const e = err as { message?: string };
-      setErrorMessage(e.message || 'Failed to submit application. Please verify all required fields.');
-    } finally {
-      setSubmitting(false);
-    }
+      const { id, payload } = await save();
+      await apiClient.post(`/admissions/${id}/submit`, payload);
+      router.push('/admissions/my-applications');
+    });
   };
 
-  const steps = [
-    { id: 1, title: 'Academic Target', icon: GraduationCap },
-    { id: 2, title: 'Personal Details', icon: User },
-    { id: 3, title: 'Prior Education', icon: BookOpen },
-    { id: 4, title: 'Guardian Info', icon: Users },
-    { id: 5, title: 'Documents', icon: FileText },
-    { id: 6, title: 'Review & Submit', icon: CheckCircle2 },
-  ];
+  const input = (name: keyof Form, text: string, options: { type?: string; required?: boolean; autoComplete?: string; min?: number; max?: number } = {}) => (
+    <label className="block text-sm font-medium">
+      {text}
+      <input
+        dir="auto"
+        value={values[name]}
+        onChange={(event) => set({ [name]: event.target.value })}
+        {...options}
+        className={control}
+      />
+    </label>
+  );
+  const choice = (name: keyof Form, text: string, options: { value: string; label: string }[], onChange?: (value: string) => void) => (
+    <label className="block text-sm font-medium">
+      {text}
+      <select
+        required
+        value={values[name]}
+        onChange={(event) => (onChange ? onChange(event.target.value) : set({ [name]: event.target.value }))}
+        className={control}
+      >
+        <option value="" disabled>{t('site.choose')}</option>
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>{option.label}</option>
+        ))}
+      </select>
+    </label>
+  );
+
+  if (loading) {
+    return <div className="flex justify-center py-20"><ETALoader size="md" label={t('common.loading')} /></div>;
+  }
+
+  const chosenCourse = courses.find((course) => course._id === values.courseId);
 
   return (
-    <ProtectedRoute>
-      <div className="flex min-h-screen flex-col bg-[#020813] text-slate-100">
-        <Header />
-
-        <main className="flex-1 px-4 py-8 sm:px-6 lg:px-8">
-          <div className="mx-auto max-w-4xl space-y-8">
-            {/* Page Header */}
-            <div className="flex flex-col gap-2 border-b border-slate-800 pb-5 md:flex-row md:items-center md:justify-between">
-              <div>
-                <h1 className="text-2xl font-bold tracking-tight text-white md:text-3xl">
-                  Admissions Application
-                </h1>
-                <p className="text-sm text-slate-400">
-                  Exploratory Training Academy institutional admission pipeline
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={handleSaveDraft}
-                disabled={submitting || !programId || !courseId || !batchId}
-                className="flex items-center gap-2 rounded-lg border border-[#16C4FF]/30 bg-[#073C84]/40 px-3.5 py-2 text-xs font-semibold text-[#16C4FF] transition hover:bg-[#073C84]/70 disabled:opacity-50"
-              >
-                <Save className="h-4 w-4" />
-                Save Draft
-              </button>
-            </div>
-
-            {/* Notification Messages */}
-            {errorMessage && (
-              <div className="flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">
-                <AlertCircle className="h-5 w-5 shrink-0 text-red-400" />
-                <span>{errorMessage}</span>
-              </div>
+    <>
+      <PageHeading title={t('site.applyForAdmission')} description={t('site.applyText')} />
+      {notice && <Notice type={notice.type}>{notice.text}</Notice>}
+      {courses.length === 0 ? (
+        <EmptyState title={t('site.applyClosed')} description={t('site.applyClosedText')} />
+      ) : (
+        <form onSubmit={submit}>
+          <Section title={t('site.chooseCourse')}>
+            {choice('courseId', t('site.course'), courses.map((course) => ({ value: course._id, label: course.title })), chooseCourse)}
+            {choice(
+              'batchId',
+              t('site.batch'),
+              batches
+                .filter((batch) => idOf(batch.courseId) === values.courseId)
+                .map((batch) => ({ value: batch._id, label: `${batch.batchName}, ${formatDate(batch.startDate)}` })),
             )}
-            {successMessage && (
-              <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-4 text-sm text-emerald-300">
-                <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" />
-                <span>{successMessage}</span>
-              </div>
-            )}
+            {chosenCourse && !chosenCourse.programId && programs.length > 1 &&
+              choice('programId', t('site.program'), programs.map((program) => ({ value: program._id, label: program.name })))}
+          </Section>
 
-            {/* Stepper Progress Bar */}
-            <div className="grid grid-cols-6 gap-2 rounded-xl border border-slate-800 bg-[#071328]/60 p-3">
-              {steps.map((s) => {
-                const Icon = s.icon;
-                const isActive = currentStep === s.id;
-                const isPassed = currentStep > s.id;
-                return (
-                  <button
-                    key={s.id}
-                    onClick={() => setCurrentStep(s.id)}
-                    className={`flex flex-col items-center gap-1.5 rounded-lg p-2 text-center transition ${
-                      isActive
-                        ? 'border border-[#16C4FF]/40 bg-[#073C84]/40 text-[#16C4FF]'
-                        : isPassed
-                        ? 'text-emerald-400 hover:bg-slate-800/40'
-                        : 'text-slate-500 hover:bg-slate-800/20'
-                    }`}
-                  >
-                    <Icon className="h-4 w-4" />
-                    <span className="hidden text-[11px] font-medium sm:inline">{s.title}</span>
-                  </button>
-                );
-              })}
-            </div>
+          <Section title={t('site.aboutYou')}>
+            {input('fullName', t('site.fullName'), { required: true, autoComplete: 'name' })}
+            {input('email', t('site.emailAddress'), { required: true, type: 'email', autoComplete: 'email' })}
+            {input('phone', t('site.phone'), { required: true, type: 'tel', autoComplete: 'tel' })}
+            {input('dateOfBirth', t('site.birthDate'), { type: 'date', autoComplete: 'bday' })}
+            {input('city', t('site.city'), { autoComplete: 'address-level2' })}
+            {input('country', t('site.country'), { autoComplete: 'country-name' })}
+          </Section>
 
-            {loading ? (
-              <div className="flex h-64 items-center justify-center">
-                <ETALoader size="md" label="Loading application parameters..." />
-              </div>
-            ) : (
-              <div className="rounded-xl border border-slate-800 bg-[#061021]/80 p-6 shadow-xl backdrop-blur-md">
-                {/* STEP 1: Academic Target */}
-                {currentStep === 1 && (
-                  <div className="space-y-6">
-                    <h2 className="text-lg font-semibold text-white">Select Academic Target</h2>
-                    <p className="text-xs text-slate-400">
-                      Choose the academic program, target course, and cohort batch you are applying for.
-                    </p>
+          <Section title={t('site.education')}>
+            {choice('highestLevel', t('site.highestLevel'), [
+              { value: 'HIGH_SCHOOL', label: t('site.levelSchool') },
+              { value: 'DIPLOMA', label: t('site.levelDiploma') },
+              { value: 'BACHELOR', label: t('site.levelBachelor') },
+              { value: 'MASTER', label: t('site.levelMaster') },
+              { value: 'OTHER', label: t('site.other') },
+            ])}
+            {input('institution', t('site.institution'), { required: true })}
+            {input('graduationYear', t('site.graduationYear'), { type: 'number', min: 1950, max: 2100 })}
+            {input('gradeOrGpa', t('site.result'))}
+          </Section>
 
-                    <div className="space-y-4">
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                          Academic Program *
-                        </label>
-                        <select
-                          value={programId}
-                          onChange={(e) => {
-                            setProgramId(e.target.value);
-                            setCourseId('');
-                            setBatchId('');
-                          }}
-                          className="w-full rounded-lg border border-slate-700 bg-[#040C1A] px-3.5 py-2.5 text-sm text-slate-100 focus:border-[#16C4FF] focus:outline-none"
-                        >
-                          <option value="">Select a Program</option>
-                          {programs.map((p) => (
-                            <option key={p._id} value={p._id}>
-                              {p.name} ({p.category || 'General'})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+          <Section title={t('site.guardianOptional')} hint={t('site.guardianHint')}>
+            {input('guardianName', t('site.fullName'))}
+            {input('guardianPhone', t('site.phone'), { type: 'tel' })}
+            {input('guardianEmail', t('site.emailAddress'), { type: 'email' })}
+            {choice('relationship', t('site.relationship'), [
+              { value: 'LEGAL_GUARDIAN', label: t('site.legalGuardian') },
+              { value: 'FATHER', label: t('site.father') },
+              { value: 'MOTHER', label: t('site.mother') },
+              { value: 'SIBLING', label: t('site.sibling') },
+              { value: 'OTHER', label: t('site.other') },
+            ])}
+          </Section>
 
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                          Target Course *
-                        </label>
-                        <select
-                          value={courseId}
-                          onChange={(e) => {
-                            setCourseId(e.target.value);
-                            setBatchId('');
-                          }}
-                          className="w-full rounded-lg border border-slate-700 bg-[#040C1A] px-3.5 py-2.5 text-sm text-slate-100 focus:border-[#16C4FF] focus:outline-none"
-                        >
-                          <option value="">Select a Course</option>
-                          {filteredCourses.map((c) => (
-                            <option key={c._id} value={c._id}>
-                              {c.title} ({c.code}) - Level: {c.level}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                          Intake / Cohort Batch *
-                        </label>
-                        <select
-                          value={batchId}
-                          onChange={(e) => setBatchId(e.target.value)}
-                          className="w-full rounded-lg border border-slate-700 bg-[#040C1A] px-3.5 py-2.5 text-sm text-slate-100 focus:border-[#16C4FF] focus:outline-none"
-                        >
-                          <option value="">Select a Batch</option>
-                          {filteredBatches.map((b) => (
-                            <option key={b._id} value={b._id}>
-                              {b.batchName} ({b.batchCode})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* STEP 2: Personal Details */}
-                {currentStep === 2 && (
-                  <div className="space-y-6">
-                    <h2 className="text-lg font-semibold text-white">Personal & Contact Details</h2>
-                    <p className="text-xs text-slate-400">
-                      Provide verified applicant identity and communication information.
-                    </p>
-
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      <div className="sm:col-span-2">
-                        <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                          Full Legal Name *
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={personalInfo.fullName}
-                          onChange={(e) => setPersonalInfo({ ...personalInfo, fullName: e.target.value })}
-                          placeholder="e.g. Alexandra Chen"
-                          className="w-full rounded-lg border border-slate-700 bg-[#040C1A] px-3.5 py-2 text-sm text-slate-100 focus:border-[#16C4FF] focus:outline-none"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                          Email Address *
-                        </label>
-                        <input
-                          type="email"
-                          required
-                          value={personalInfo.email}
-                          onChange={(e) => setPersonalInfo({ ...personalInfo, email: e.target.value })}
-                          placeholder="alexandra@example.com"
-                          className="w-full rounded-lg border border-slate-700 bg-[#040C1A] px-3.5 py-2 text-sm text-slate-100 focus:border-[#16C4FF] focus:outline-none"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                          Phone Number *
-                        </label>
-                        <input
-                          type="tel"
-                          required
-                          value={personalInfo.phone}
-                          onChange={(e) => setPersonalInfo({ ...personalInfo, phone: e.target.value })}
-                          placeholder="+1 (555) 019-2834"
-                          className="w-full rounded-lg border border-slate-700 bg-[#040C1A] px-3.5 py-2 text-sm text-slate-100 focus:border-[#16C4FF] focus:outline-none"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                          Date of Birth
-                        </label>
-                        <input
-                          type="date"
-                          value={personalInfo.dateOfBirth}
-                          onChange={(e) => setPersonalInfo({ ...personalInfo, dateOfBirth: e.target.value })}
-                          className="w-full rounded-lg border border-slate-700 bg-[#040C1A] px-3.5 py-2 text-sm text-slate-100 focus:border-[#16C4FF] focus:outline-none"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                          National ID / Passport Number
-                        </label>
-                        <input
-                          type="text"
-                          value={personalInfo.nationalId}
-                          onChange={(e) => setPersonalInfo({ ...personalInfo, nationalId: e.target.value })}
-                          placeholder="A12345678"
-                          className="w-full rounded-lg border border-slate-700 bg-[#040C1A] px-3.5 py-2 text-sm text-slate-100 focus:border-[#16C4FF] focus:outline-none"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* STEP 3: Prior Education */}
-                {currentStep === 3 && (
-                  <div className="space-y-6">
-                    <h2 className="text-lg font-semibold text-white">Prior Educational Background</h2>
-                    <p className="text-xs text-slate-400">
-                      Record your highest attained educational level and previous credentials.
-                    </p>
-
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                          Highest Qualification Level *
-                        </label>
-                        <select
-                          value={education.highestLevel}
-                          onChange={(e) => setEducation({ ...education, highestLevel: e.target.value })}
-                          className="w-full rounded-lg border border-slate-700 bg-[#040C1A] px-3.5 py-2.5 text-sm text-slate-100 focus:border-[#16C4FF] focus:outline-none"
-                        >
-                          <option value="HIGH_SCHOOL">High School Diploma / Secondary</option>
-                          <option value="DIPLOMA">Vocational / Technical Diploma</option>
-                          <option value="BACHELOR">Bachelor&apos;s Degree</option>
-                          <option value="MASTER">Master&apos;s Degree</option>
-                          <option value="OTHER">Other Professional Credential</option>
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                          Institution Name *
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={education.institution}
-                          onChange={(e) => setEducation({ ...education, institution: e.target.value })}
-                          placeholder="e.g. Apex International Institute"
-                          className="w-full rounded-lg border border-slate-700 bg-[#040C1A] px-3.5 py-2 text-sm text-slate-100 focus:border-[#16C4FF] focus:outline-none"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                          Graduation Year
-                        </label>
-                        <input
-                          type="number"
-                          value={education.graduationYear}
-                          onChange={(e) => setEducation({ ...education, graduationYear: Number(e.target.value) })}
-                          min={1960}
-                          max={2030}
-                          className="w-full rounded-lg border border-slate-700 bg-[#040C1A] px-3.5 py-2 text-sm text-slate-100 focus:border-[#16C4FF] focus:outline-none"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                          Grade / GPA / Percentage
-                        </label>
-                        <input
-                          type="text"
-                          value={education.gradeOrGpa}
-                          onChange={(e) => setEducation({ ...education, gradeOrGpa: e.target.value })}
-                          placeholder="3.8 / 4.0 or First Class"
-                          className="w-full rounded-lg border border-slate-700 bg-[#040C1A] px-3.5 py-2 text-sm text-slate-100 focus:border-[#16C4FF] focus:outline-none"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* STEP 4: Guardian Info */}
-                {currentStep === 4 && (
-                  <div className="space-y-6">
-                    <h2 className="text-lg font-semibold text-white">Guardian / Emergency Contact</h2>
-                    <p className="text-xs text-slate-400">
-                      Primary guardian or emergency sponsor information (PRD §43).
-                    </p>
-
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                          Guardian Name *
-                        </label>
-                        <input
-                          type="text"
-                          value={guardianInfo.name}
-                          onChange={(e) => setGuardianInfo({ ...guardianInfo, name: e.target.value })}
-                          placeholder="e.g. Robert Chen"
-                          className="w-full rounded-lg border border-slate-700 bg-[#040C1A] px-3.5 py-2 text-sm text-slate-100 focus:border-[#16C4FF] focus:outline-none"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                          Relationship Type *
-                        </label>
-                        <select
-                          value={guardianInfo.relationship}
-                          onChange={(e) => setGuardianInfo({ ...guardianInfo, relationship: e.target.value })}
-                          className="w-full rounded-lg border border-slate-700 bg-[#040C1A] px-3.5 py-2.5 text-sm text-slate-100 focus:border-[#16C4FF] focus:outline-none"
-                        >
-                          <option value="FATHER">Father</option>
-                          <option value="MOTHER">Mother</option>
-                          <option value="SIBLING">Sibling</option>
-                          <option value="LEGAL_GUARDIAN">Legal Guardian</option>
-                          <option value="PARENT">Parent</option>
-                          <option value="OTHER">Other Sponsor</option>
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                          Guardian Contact Phone *
-                        </label>
-                        <input
-                          type="tel"
-                          value={guardianInfo.phone}
-                          onChange={(e) => setGuardianInfo({ ...guardianInfo, phone: e.target.value })}
-                          placeholder="+1 (555) 019-3344"
-                          className="w-full rounded-lg border border-slate-700 bg-[#040C1A] px-3.5 py-2 text-sm text-slate-100 focus:border-[#16C4FF] focus:outline-none"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                          Guardian Account Email (for automated link provision)
-                        </label>
-                        <input
-                          type="email"
-                          value={guardianInfo.email}
-                          onChange={(e) => setGuardianInfo({ ...guardianInfo, email: e.target.value })}
-                          placeholder="guardian@example.com"
-                          className="w-full rounded-lg border border-slate-700 bg-[#040C1A] px-3.5 py-2 text-sm text-slate-100 focus:border-[#16C4FF] focus:outline-none"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* STEP 5: Required Documents */}
-                {currentStep === 5 && (
-                  <div className="space-y-6">
-                    <h2 className="text-lg font-semibold text-white">Application Documents</h2>
-                    <p className="text-xs text-slate-400">
-                      Submit document references (identification, academic certificates, transcripts).
-                    </p>
-
-                    {/* Current Documents List */}
-                    <div className="space-y-2">
-                      {documents.map((doc, idx) => (
-                        <div
-                          key={idx}
-                          className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#040C1A] p-3 text-sm"
-                        >
-                          <div>
-                            <p className="font-semibold text-white">{doc.title}</p>
-                            <p className="font-mono text-xs text-[#16C4FF]">
-                              [{doc.type}] - {doc.url}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveDocument(idx)}
-                            className="rounded p-1 text-slate-400 hover:text-red-400"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-
-                    {/* Beta Data-Safety Policy Notice — PRD §103, §104 */}
-                    <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-200">
-                      <p className="font-semibold text-amber-100 mb-1">Notice: Document uploads are not available during beta.</p>
-                      <p className="text-amber-200/80">
-                        To protect applicant personal data (Government IDs, transcripts), direct document uploads are suspended during the Controlled Beta. You may submit your application without file attachments; physical or verified credentials will be validated during formal onboarding.
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                {/* STEP 6: Review & Final Submission */}
-                {currentStep === 6 && (
-                  <div className="space-y-6">
-                    <h2 className="text-lg font-semibold text-white">Review & Submit Application</h2>
-                    <p className="text-xs text-slate-400">
-                      Carefully review your application before formal institutional submission. Once submitted, applicant editing is locked for evaluation.
-                    </p>
-
-                    <div className="space-y-4 rounded-lg border border-slate-800 bg-[#040C1A] p-4 text-xs">
-                      <div>
-                        <span className="font-semibold text-slate-400">Target Cohort:</span>
-                        <p className="text-sm font-bold text-white">
-                          {courses.find((c) => c._id === courseId)?.title || 'N/A'} (
-                          {batches.find((b) => b._id === batchId)?.batchName || 'N/A'})
-                        </p>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <span className="font-semibold text-slate-400">Applicant:</span>
-                          <p className="text-slate-200">{personalInfo.fullName || 'Not provided'}</p>
-                          <p className="text-slate-400">{personalInfo.email}</p>
-                          <p className="text-slate-400">{personalInfo.phone}</p>
-                        </div>
-                        <div>
-                          <span className="font-semibold text-slate-400">Prior Education:</span>
-                          <p className="text-slate-200">{education.highestLevel}</p>
-                          <p className="text-slate-400">{education.institution}</p>
-                          <p className="text-slate-400">Year: {education.graduationYear}</p>
-                        </div>
-                      </div>
-                      <div>
-                        <span className="font-semibold text-slate-400">Guardian Contact:</span>
-                        <p className="text-slate-200">
-                          {guardianInfo.name || 'None'} ({guardianInfo.relationship}) - {guardianInfo.phone}
-                        </p>
-                      </div>
-                      <div>
-                        <span className="font-semibold text-slate-400">Attached Documents:</span>
-                        <p className="text-slate-200">{documents.length} document(s) registered</p>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Form Navigation Controls */}
-                <div className="mt-8 flex items-center justify-between border-t border-slate-800 pt-5">
-                  <button
-                    type="button"
-                    disabled={currentStep === 1 || submitting}
-                    onClick={() => setCurrentStep(currentStep - 1)}
-                    className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#040C1A] px-4 py-2 text-xs font-semibold text-slate-300 transition hover:bg-slate-800 disabled:opacity-40"
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                    Previous
-                  </button>
-
-                  <div className="flex gap-2">
-                    {currentStep < 6 ? (
-                      <button
-                        type="button"
-                        onClick={() => setCurrentStep(currentStep + 1)}
-                        className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#073C84] to-[#129BFF] px-5 py-2 text-xs font-semibold text-white shadow-lg shadow-[#073C84]/30 hover:opacity-90"
-                      >
-                        Next Step
-                        <ChevronRight className="h-4 w-4" />
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={submitting}
-                        onClick={handleSubmitFinal}
-                        className="flex items-center gap-2 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-500 px-6 py-2.5 text-xs font-bold text-white shadow-lg shadow-emerald-600/30 hover:opacity-90 disabled:opacity-50"
-                      >
-                        <Send className="h-4 w-4" />
-                        {submitting ? 'Submitting...' : 'Submit Application'}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
+          <div className="flex flex-col-reverse gap-3 pt-6 sm:flex-row sm:justify-end">
+            <button
+              type="button"
+              onClick={saveDraft}
+              disabled={saving || !values.courseId || !values.batchId || !values.programId}
+              className="rounded-lg border border-line-strong px-5 py-2.5 font-semibold hover:bg-raised disabled:opacity-50"
+            >
+              {t('site.saveDraft')}
+            </button>
+            <button type="submit" disabled={saving} className="btn-brand-primary rounded-lg px-5 py-2.5 disabled:opacity-50">
+              {t('site.sendApplication')}
+            </button>
           </div>
-        </main>
+        </form>
+      )}
+    </>
+  );
+}
 
-        <Footer />
-      </div>
+export default function AdmissionApplyPage() {
+  return (
+    <ProtectedRoute>
+      <Page>
+        <ApplicationForm />
+      </Page>
     </ProtectedRoute>
   );
 }

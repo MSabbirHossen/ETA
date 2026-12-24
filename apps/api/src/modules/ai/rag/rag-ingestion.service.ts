@@ -213,7 +213,10 @@ export class RAGIngestionService {
   /**
    * Purges all chunks associated with a source entity upon unpublish or deletion.
    */
-  public static async purgeSource(sourceId: string, sourceType: string): Promise<number> {
+  public static async purgeSource(
+    sourceId: string,
+    sourceType: 'LESSON' | 'MATERIAL' | 'COURSE' | 'RESOURCE',
+  ): Promise<number> {
     const res = await AIKnowledgeChunkModel.deleteMany({ sourceId, sourceType });
     return res.deletedCount;
   }

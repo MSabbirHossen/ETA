@@ -1,11 +1,25 @@
 import mongoose from 'mongoose';
-import { UserRole, type IUser, ConversationType } from '@eta/types';
+import { EnrollmentStatus, UserStatus, UserRole, type IUser, ConversationType } from '@eta/types';
 import { ForbiddenError, NotFoundError, BadRequestError } from '../../common/errors';
 import { User } from '../users/user.model';
 import { Batch } from '../academic/batch.model';
 import { Course } from '../academic/course.model';
 import { Enrollment } from '../academic/enrollment.model';
 import { GuardianLink } from '../users/guardian-link.model';
+import { containsText } from '../../common/text.js';
+import {
+  getVerifiedStudentIds,
+  resolveAcademicAccess,
+  type AcademicAccess,
+} from '../../common/academic-access.js';
+
+export interface IMessageContact {
+  _id: string;
+  name: string;
+  role: UserRole;
+  /** For a guardian: the child this teacher teaches */
+  studentId?: string;
+}
 
 export interface ValidatedRelationshipResult {
   recipientUser: any;
@@ -16,7 +30,91 @@ export interface ValidatedRelationshipResult {
   studentId?: mongoose.Types.ObjectId | null;
 }
 
+const OFFICE_ROLES = [UserRole.STAFF, UserRole.ADMIN, UserRole.SUPER_ADMIN];
+const CONTACT_LIMIT = 50;
+
 export class MessagingAuthorizationService {
+  /** The people this person may write to, following the same rules as validateRelationship. */
+  static async listContacts(
+    actorId: string,
+    activeRole: UserRole,
+    search = '',
+  ): Promise<IMessageContact[]> {
+    const isOffice = OFFICE_ROLES.includes(activeRole);
+    const allowed: Record<string, unknown>[] = [];
+    const studentOfTeacher = new Map<string, string>();
+
+    if (!isOffice) {
+      allowed.push({ activeRole: { $in: OFFICE_ROLES } });
+      const access = await resolveAcademicAccess(actorId, activeRole);
+
+      if (activeRole === UserRole.TEACHER) {
+        const enrollments = await Enrollment.find({
+          batchId: { $in: access.batchIds },
+          status: EnrollmentStatus.ACTIVE,
+        })
+          .select('studentId')
+          .lean();
+        const studentIds = enrollments.map((enrollment) => enrollment.studentId);
+        const links = await GuardianLink.find({
+          studentId: { $in: studentIds },
+          status: 'ACTIVE',
+          verified: true,
+        })
+          .select('guardianId')
+          .lean();
+        allowed.push(
+          { activeRole: UserRole.TEACHER },
+          { activeRole: UserRole.STUDENT, _id: { $in: studentIds } },
+          { activeRole: UserRole.GUARDIAN, _id: { $in: links.map((link) => link.guardianId) } },
+        );
+      } else if (activeRole === UserRole.STUDENT) {
+        allowed.push({ activeRole: UserRole.TEACHER, _id: { $in: await this.teachersOf(access) } });
+      } else if (activeRole === UserRole.GUARDIAN) {
+        for (const studentId of await getVerifiedStudentIds(actorId)) {
+          const childAccess = await resolveAcademicAccess(studentId, UserRole.STUDENT);
+          for (const teacherId of await this.teachersOf(childAccess)) {
+            studentOfTeacher.set(teacherId, studentId);
+          }
+        }
+        allowed.push({ activeRole: UserRole.TEACHER, _id: { $in: [...studentOfTeacher.keys()] } });
+      }
+    }
+
+    const conditions: Record<string, unknown>[] = [
+      { _id: { $ne: new mongoose.Types.ObjectId(actorId) }, status: UserStatus.ACTIVE },
+    ];
+    if (allowed.length > 0) conditions.push({ $or: allowed });
+    if (search) {
+      const match = containsText(search);
+      // Only the office may look people up by email address
+      conditions.push(isOffice ? { $or: [{ name: match }, { email: match }] } : { name: match });
+    }
+
+    const users = await User.find({ $and: conditions })
+      .select('name activeRole avatarUrl')
+      .sort({ name: 1 })
+      .limit(CONTACT_LIMIT)
+      .lean();
+
+    return users.map((user) => ({
+      _id: user._id.toString(),
+      name: user.name,
+      role: user.activeRole as UserRole,
+      studentId: studentOfTeacher.get(user._id.toString()),
+    }));
+  }
+
+  private static async teachersOf(access: AcademicAccess): Promise<string[]> {
+    const [batches, courses] = await Promise.all([
+      Batch.find({ _id: { $in: access.batchIds } }).select('teacherIds').lean(),
+      Course.find({ _id: { $in: access.courseIds } }).select('teacherIds').lean(),
+    ]);
+    return [
+      ...new Set([...batches, ...courses].flatMap((item) => (item.teacherIds ?? []).map(String))),
+    ];
+  }
+
   /**
    * Validate that the authenticated actor is permitted to initiate or participate in
    * a conversation with the target recipient according to PRD §47 authorization rules.
@@ -41,7 +139,7 @@ export class MessagingAuthorizationService {
       throw new NotFoundError('Recipient user');
     }
 
-    if (recipient.status !== 'active') {
+    if (recipient.status !== UserStatus.ACTIVE) {
       throw new ForbiddenError('Cannot message an inactive or suspended user');
     }
 
@@ -150,7 +248,7 @@ export class MessagingAuthorizationService {
     // Find active enrollments of student
     const activeEnrollments = await Enrollment.find({
       studentId: studentObjId,
-      status: 'active',
+      status: EnrollmentStatus.ACTIVE,
     })
       .select('courseId batchId')
       .lean();

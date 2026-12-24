@@ -16,11 +16,12 @@ import {
   GoogleAuthProvider,
   signOut as firebaseSignOut,
   sendPasswordResetEmail,
+  sendEmailVerification,
   updateProfile as updateFirebaseProfile,
   type User as FirebaseUser,
 } from 'firebase/auth';
 import { auth } from '../lib/firebase';
-import { apiClient } from '../lib/api-client';
+import { apiClient, ApiClientError } from '../lib/api-client';
 import {
   UserRole,
   UserStatus,
@@ -31,7 +32,8 @@ import {
 } from '@eta/types';
 import { getPermissionsForRole } from '@eta/config';
 import { toValidObjectId } from '@eta/utils';
-import { offlineStorage } from '../lib/offline-storage';
+import { describeAuthError } from '../lib/auth-errors';
+import { clearSavedLessons } from '../lib/saved-lessons';
 
 export type AuthStatus = 'loading' | 'unauthenticated' | 'authenticated' | 'error';
 
@@ -47,6 +49,11 @@ export interface AuthContextType {
   loginWithGoogle: () => Promise<void>;
   logout: () => Promise<void>;
   sendPasswordReset: (email: string) => Promise<void>;
+  /** True when the signed-in person still has to open the link in their email */
+  needsEmailVerification: boolean;
+  sendVerificationEmail: () => Promise<void>;
+  /** Checks again after the link was opened; resolves to whether it worked */
+  confirmEmailVerified: () => Promise<boolean>;
   switchRole: (role: UserRole) => Promise<void>;
   updateProfile: (dto: UpdateProfileDto) => Promise<void>;
   hasPermission: (permission: Permission) => boolean;
@@ -64,10 +71,7 @@ declare global {
   }
 }
 
-/**
- * Security Boundary: E2E auth test harness is strictly forbidden in production.
- * Both NODE_ENV !== 'production' and NEXT_PUBLIC_ENABLE_E2E_AUTH === 'true' are required.
- */
+/** Lets browser tests sign in without Firebase. Never true in a production build. */
 const isE2EAuthAllowed =
   process.env.NODE_ENV !== 'production' &&
   process.env.NEXT_PUBLIC_ENABLE_E2E_AUTH === 'true';
@@ -76,42 +80,16 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
-  const [user, setUser] = useState<IUser | null>(() => {
-    if (
-      isE2EAuthAllowed &&
-      typeof window !== 'undefined' &&
-      window.__ETA_TEST_AUTH__
-    ) {
-      return window.__ETA_TEST_AUTH__.user;
-    }
-    return null;
-  });
-  const [permissions, setPermissions] = useState<Permission[]>(() => {
-    if (
-      isE2EAuthAllowed &&
-      typeof window !== 'undefined' &&
-      window.__ETA_TEST_AUTH__
-    ) {
-      return window.__ETA_TEST_AUTH__.permissions || [];
-    }
-    return [];
-  });
-  const [status, setStatus] = useState<AuthStatus>(() => {
-    if (
-      isE2EAuthAllowed &&
-      typeof window !== 'undefined' &&
-      window.__ETA_TEST_AUTH__
-    ) {
-      return 'authenticated';
-    }
-    return 'loading';
-  });
+  const [needsEmailVerification, setNeedsEmailVerification] = useState(false);
+  const [user, setUser] = useState<IUser | null>(null);
+  const [permissions, setPermissions] = useState<Permission[]>([]);
+  const [status, setStatus] = useState<AuthStatus>('loading');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const activeRole: UserRole = user?.activeRole ?? UserRole.VISITOR;
 
   /**
-   * Syncs the authenticated Firebase user with the MongoDB application record — PRD §9.3
+   * Syncs the authenticated Firebase user with the MongoDB application record
    */
   const syncWithBackend = useCallback(async (fbUser: FirebaseUser, displayName?: string) => {
     try {
@@ -135,11 +113,11 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       setErrorMessage(null);
     } catch (err: unknown) {
       console.warn('Backend sync failed:', err);
-      const message = err instanceof Error ? err.message : 'Backend user synchronization failed';
+      const message = describeAuthError(err, 'Your account could not be loaded. Try again.');
 
       // Resilient fallback in development mode if backend API is unreachable or DB is connecting
-      if (process.env.NODE_ENV === 'development') {
-        console.warn('⚡ [DEV] Using fallback user profile from Firebase auth session for:', fbUser.email);
+      if (process.env.NODE_ENV === 'development' && err instanceof ApiClientError && err.statusCode === 0) {
+        console.warn('[dev] Using fallback user profile from Firebase auth session for:', fbUser.email);
         const fallbackUser: IUser = {
           _id: toValidObjectId(fbUser.uid),
           firebaseUid: fbUser.uid,
@@ -171,13 +149,11 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
    * Firebase Auth listener
    */
   useEffect(() => {
-    // E2E test harness session injection — PRD §104
-    // State is synchronously initialized by useState initializers above.
-    if (
-      isE2EAuthAllowed &&
-      typeof window !== 'undefined' &&
-      window.__ETA_TEST_AUTH__
-    ) {
+    // Browser tests put a signed-in person here
+    if (isE2EAuthAllowed && window.__ETA_TEST_AUTH__) {
+      setUser(window.__ETA_TEST_AUTH__.user);
+      setPermissions(window.__ETA_TEST_AUTH__.permissions ?? []);
+      setStatus('authenticated');
       return;
     }
 
@@ -188,6 +164,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       setFirebaseUser(fbUser);
+      setNeedsEmailVerification(Boolean(fbUser && !fbUser.emailVerified));
       if (!fbUser) {
         setUser(null);
         setPermissions([]);
@@ -203,7 +180,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   const login = async (email: string, pass: string) => {
     if (!auth) {
-      const msg = 'Authentication service is not configured. Missing Firebase credentials.';
+      const msg = 'Signing in is not available right now. Contact the academy office.';
       setErrorMessage(msg);
       setStatus('unauthenticated');
       throw new Error(msg);
@@ -214,16 +191,16 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       const cred = await signInWithEmailAndPassword(auth, email, pass);
       await syncWithBackend(cred.user);
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Login failed';
+      const message = describeAuthError(err, 'You could not be signed in. Try again.');
       setErrorMessage(message);
       setStatus('unauthenticated');
-      throw err;
+      throw new Error(message, { cause: err });
     }
   };
 
   const signup = async (name: string, email: string, pass: string) => {
     if (!auth) {
-      const msg = 'Authentication service is not configured. Missing Firebase credentials.';
+      const msg = 'Signing in is not available right now. Contact the academy office.';
       setErrorMessage(msg);
       setStatus('unauthenticated');
       throw new Error(msg);
@@ -235,18 +212,21 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       if (name.trim()) {
         await updateFirebaseProfile(cred.user, { displayName: name.trim() });
       }
+      setNeedsEmailVerification(!cred.user.emailVerified);
+      // The account works without this email; the person can ask for it again
+      await sendEmailVerification(cred.user).catch(() => undefined);
       await syncWithBackend(cred.user, name.trim());
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Registration failed';
+      const message = describeAuthError(err, 'Your account could not be created. Try again.');
       setErrorMessage(message);
       setStatus('unauthenticated');
-      throw err;
+      throw new Error(message, { cause: err });
     }
   };
 
   const loginWithGoogle = async () => {
     if (!auth) {
-      const msg = 'Authentication service is not configured. Missing Firebase credentials.';
+      const msg = 'Signing in is not available right now. Contact the academy office.';
       setErrorMessage(msg);
       setStatus('unauthenticated');
       throw new Error(msg);
@@ -258,21 +238,17 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       const cred = await signInWithPopup(auth, provider);
       await syncWithBackend(cred.user);
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Google authentication failed';
+      const message = describeAuthError(err, 'Google sign-in did not finish. Try again.');
       setErrorMessage(message);
       setStatus('unauthenticated');
-      throw err;
+      throw new Error(message, { cause: err });
     }
   };
 
   const logout = async () => {
     setStatus('loading');
     try {
-      // Clear offline stored items and post privacy cleanup command to SW
-      offlineStorage.clearUserData(user?._id);
-      if (typeof window !== 'undefined' && 'serviceWorker' in navigator && navigator.serviceWorker.controller) {
-        navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_USER_DATA' });
-      }
+      clearSavedLessons();
 
       if (isE2EAuthAllowed && typeof window !== 'undefined' && window.__ETA_TEST_AUTH__) {
         delete window.__ETA_TEST_AUTH__;
@@ -290,16 +266,41 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   const sendPasswordReset = async (email: string) => {
-    if (!auth) return;
-    await sendPasswordResetEmail(auth, email);
+    if (!auth) {
+      throw new Error('Signing in is not available right now. Contact the academy office.');
+    }
+    try {
+      await sendPasswordResetEmail(auth, email);
+    } catch (err: unknown) {
+      // Do not reveal whether an address has an account
+      if ((err as { code?: string }).code === 'auth/user-not-found') return;
+      throw new Error(describeAuthError(err, 'The email could not be sent. Try again.'), { cause: err });
+    }
+  };
+
+  const sendVerificationEmail = async () => {
+    if (!auth?.currentUser) return;
+    try {
+      await sendEmailVerification(auth.currentUser);
+    } catch (err: unknown) {
+      throw new Error(describeAuthError(err, 'The email could not be sent. Try again.'), { cause: err });
+    }
+  };
+
+  const confirmEmailVerified = async (): Promise<boolean> => {
+    const current = auth?.currentUser;
+    if (!current) return false;
+    await current.reload();
+    if (!current.emailVerified) return false;
+    // The API reads the verified flag from the token, so fetch a new one
+    await current.getIdToken(true);
+    setNeedsEmailVerification(false);
+    await syncWithBackend(current);
+    return true;
   };
 
   const switchRole = async (newRole: UserRole) => {
     if (!user) return;
-    // Invalidate any role-specific cache on switch
-    if (typeof window !== 'undefined' && 'serviceWorker' in navigator && navigator.serviceWorker.controller) {
-      navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_USER_DATA' });
-    }
     const data = await apiClient.post<AuthMeResponseData>('/auth/switch-role', {
       role: newRole,
     });
@@ -315,9 +316,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   const refreshProfile = async () => {
     if (!auth?.currentUser) return;
-    const data = await apiClient.get<AuthMeResponseData>('/auth/me');
-    setUser(data.user);
-    setPermissions(data.permissions);
+    // Also recovers from a failed first load, unlike reading the profile alone
+    await syncWithBackend(auth.currentUser);
   };
 
   const hasPermission = (permission: Permission): boolean => {
@@ -351,6 +351,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         loginWithGoogle,
         logout,
         sendPasswordReset,
+        needsEmailVerification,
+        sendVerificationEmail,
+        confirmEmailVerified,
         switchRole,
         updateProfile,
         hasPermission,

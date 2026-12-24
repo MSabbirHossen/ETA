@@ -42,8 +42,6 @@ const paymentSchema = new Schema<PaymentDocument>(
     externalTransactionId: {
       type: String,
       trim: true,
-      sparse: true,
-      index: true,
     },
     status: {
       type: String,
@@ -65,6 +63,16 @@ const paymentSchema = new Schema<PaymentDocument>(
 
 paymentSchema.index({ invoiceId: 1, status: 1 });
 paymentSchema.index({ studentId: 1, paidAt: -1 });
+
+// One gateway transaction can only ever be recorded once
+paymentSchema.index(
+  { externalTransactionId: 1 },
+  {
+    name: 'externalTransactionId_unique',
+    unique: true,
+    partialFilterExpression: { externalTransactionId: { $type: 'string' } },
+  }
+);
 
 export function toPaymentDTO(doc: any): IPayment {
   return {

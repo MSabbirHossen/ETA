@@ -149,7 +149,7 @@ export const I18nProvider: React.FC<I18nProviderProps> = ({ children, initialLoc
   );
 
   const formatCurrency = useCallback(
-    (amountMinor: number, currency: string = 'SAR') => {
+    (amountMinor: number, currency?: string) => {
       return intlFormatCurrency(amountMinor, currency, effectiveLocale);
     },
     [effectiveLocale]

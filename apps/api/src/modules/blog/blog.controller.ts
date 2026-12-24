@@ -61,7 +61,7 @@ export class BlogController {
     try {
       const parsedQuery = blogQuerySchema.parse(req.query);
       const currentUser = {
-        id: req.user!.id,
+        id: req.user!._id.toString(),
         roles: req.user!.roles,
       };
       const result = await BlogService.getAdminPosts(parsedQuery, currentUser);
@@ -95,7 +95,7 @@ export class BlogController {
     try {
       const dto = createBlogPostSchema.parse(req.body);
       const currentUser = {
-        id: req.user!.id,
+        id: req.user!._id.toString(),
         name: req.user!.name || 'Staff Author',
         avatarUrl: req.user!.avatarUrl || undefined,
         role: req.user!.roles[0] || 'Author',
@@ -113,7 +113,7 @@ export class BlogController {
       const { id } = req.params;
       const dto = updateBlogPostSchema.parse(req.body);
       const currentUser = {
-        id: req.user!.id,
+        id: req.user!._id.toString(),
         roles: req.user!.roles,
       };
       const updated = await BlogService.updatePost(id as string, dto, currentUser);
@@ -126,7 +126,7 @@ export class BlogController {
   static async publishPost(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const { id } = req.params;
-      const published = await BlogService.publishPost(id as string, req.user!.id);
+      const published = await BlogService.publishPost(id as string, req.user!._id.toString());
       sendSuccess(res, published, 'Article published successfully');
     } catch (err) {
       next(err);
@@ -136,7 +136,7 @@ export class BlogController {
   static async archivePost(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const { id } = req.params;
-      const archived = await BlogService.archivePost(id as string, req.user!.id);
+      const archived = await BlogService.archivePost(id as string, req.user!._id.toString());
       sendSuccess(res, archived, 'Article archived successfully');
     } catch (err) {
       next(err);

@@ -37,6 +37,13 @@ messagingRouter.get(
   MessagingController.listConversations
 );
 
+messagingRouter.get(
+  '/conversations/contacts',
+  authenticate,
+  requirePermissions(Permission.CONVERSATION_CREATE),
+  MessagingController.listContacts
+);
+
 messagingRouter.post(
   '/conversations',
   authenticate,

@@ -2,6 +2,8 @@ import mongoose, { Schema, type Document, type Model } from 'mongoose';
 import { UserRole, UserStatus, type IUser } from '@eta/types';
 
 export interface UserDocument extends Omit<IUser, '_id' | 'createdAt' | 'updatedAt'>, Document {
+  /** Set from the identity provider at sign-in. Email matching must never trust an unverified address. */
+  emailVerified: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -28,6 +30,10 @@ const userSchema = new Schema<UserDocument>(
       index: true,
       lowercase: true,
       trim: true,
+    },
+    emailVerified: {
+      type: Boolean,
+      default: false,
     },
     phone: {
       type: String,

@@ -1,6 +1,8 @@
 import crypto from 'crypto';
+import { getEnv } from '../../config/env.js';
 import mongoose from 'mongoose';
 import {
+  EnrollmentStatus,
   InvoiceStatus,
   PaymentMethod,
   FinancePaymentStatus,
@@ -50,6 +52,14 @@ import {
 } from '../../common/errors.js';
 import { AuditService } from '../audit/audit.service.js';
 import { AuditAction, AuditCategory, AuditSeverity, AuditResult, AuditActorType } from '@eta/types';
+import { containsText } from '../../common/text.js';
+import {
+  assertCanReadStudentRecord,
+  getVerifiedStudentIds,
+  isOfficeRole,
+  scopedIdFilter,
+} from '../../common/academic-access.js';
+import { inTransaction } from '../../common/transaction.js';
 
 export class FinanceService {
   // ==========================================================================
@@ -125,7 +135,7 @@ export class FinanceService {
       programId: dto.programId && mongoose.Types.ObjectId.isValid(dto.programId) ? new mongoose.Types.ObjectId(dto.programId) : undefined,
       courseId: dto.courseId && mongoose.Types.ObjectId.isValid(dto.courseId) ? new mongoose.Types.ObjectId(dto.courseId) : undefined,
       batchId: dto.batchId && mongoose.Types.ObjectId.isValid(dto.batchId) ? new mongoose.Types.ObjectId(dto.batchId) : undefined,
-      currency: dto.currency || 'USD',
+      currency: dto.currency || getEnv().DEFAULT_CURRENCY,
       items: dto.items,
       totalAmountMinor,
       effectiveFrom: new Date(dto.effectiveFrom),
@@ -260,34 +270,26 @@ export class FinanceService {
     }
 
     let lineItems = dto.lineItems || [];
-    let currency = dto.currency || 'USD';
+    let currency = dto.currency || getEnv().DEFAULT_CURRENCY;
 
     // If feeStructureId provided, snapshot items from it
     if (dto.feeStructureId && mongoose.Types.ObjectId.isValid(dto.feeStructureId)) {
       const fs = await FeeStructure.findById(dto.feeStructureId).lean();
-      if (fs) {
-        currency = fs.currency;
-        if (!lineItems.length) {
-          lineItems = fs.items.map((i) => ({
-            name: i.name,
-            itemType: i.itemType,
-            unitAmountMinor: i.amountMinor,
-            quantity: 1,
-            totalAmountMinor: i.amountMinor,
-          }));
-        }
+      if (!fs) throw new NotFoundError('Fee structure');
+      currency = fs.currency;
+      if (!lineItems.length) {
+        lineItems = fs.items.filter((i) => i.isMandatory !== false).map((i) => ({
+          name: i.name,
+          itemType: i.itemType,
+          unitAmountMinor: i.amountMinor,
+          quantity: 1,
+          totalAmountMinor: i.amountMinor,
+        }));
       }
     }
 
     if (!lineItems.length) {
-      lineItems = [
-        {
-          name: course ? `Tuition Fee — ${course.title}` : 'Academic Tuition',
-          itemType: 'TUITION' as any,
-          unitAmountMinor: 10000, // Default $100.00
-          quantity: 1,
-        },
-      ];
+      throw new BadRequestError('Add at least one line item or choose a fee structure');
     }
 
     // Precise Subtotal Calculation (minor units)
@@ -338,14 +340,29 @@ export class FinanceService {
     }
 
     // Total cannot drop below zero
+    scholarshipMinor = Math.min(scholarshipMinor, Math.max(0, subtotalMinor - discountMinor));
     const totalAmountMinor = Math.max(0, subtotalMinor - discountMinor - scholarshipMinor);
     const balanceMinor = totalAmountMinor;
     const invoiceNumber = await this.generateInvoiceNumber();
 
+    // Link a course invoice to the student's enrolment, so that paying it clears the course
+    const enrollment =
+      dto.enrollmentId && mongoose.Types.ObjectId.isValid(dto.enrollmentId)
+        ? { _id: new mongoose.Types.ObjectId(dto.enrollmentId) }
+        : course
+          ? await Enrollment.findOne({
+              studentId: dto.studentId,
+              courseId: course._id,
+              ...(batch ? { batchId: batch._id } : {}),
+            })
+              .select('_id')
+              .lean()
+          : null;
+
     const invoice = new Invoice({
       invoiceNumber,
       studentId: new mongoose.Types.ObjectId(dto.studentId),
-      enrollmentId: dto.enrollmentId && mongoose.Types.ObjectId.isValid(dto.enrollmentId) ? new mongoose.Types.ObjectId(dto.enrollmentId) : undefined,
+      enrollmentId: enrollment?._id,
       courseId: course ? course._id : undefined,
       batchId: batch ? batch._id : undefined,
       feeStructureId: dto.feeStructureId && mongoose.Types.ObjectId.isValid(dto.feeStructureId) ? new mongoose.Types.ObjectId(dto.feeStructureId) : undefined,
@@ -451,6 +468,7 @@ export class FinanceService {
       if (dto.batchId && mongoose.Types.ObjectId.isValid(dto.batchId)) {
         enrollQuery.batchId = new mongoose.Types.ObjectId(dto.batchId);
       }
+      enrollQuery.status = { $in: [EnrollmentStatus.ACTIVE, EnrollmentStatus.PENDING] };
       const enrollments = await Enrollment.find(enrollQuery).select('studentId').lean();
       studentIds = enrollments.map((e) => e.studentId.toString());
     }
@@ -471,9 +489,19 @@ export class FinanceService {
           }
         }
 
+        // Linked to the enrollment, so paying the invoice also updates it
+        const enrollment = await Enrollment.findOne({
+          studentId: new mongoose.Types.ObjectId(studentId),
+          courseId: new mongoose.Types.ObjectId(dto.courseId),
+          status: { $in: [EnrollmentStatus.ACTIVE, EnrollmentStatus.PENDING] },
+        })
+          .select('_id')
+          .lean();
+
         const inv = await this.createInvoice(
           {
             studentId,
+            enrollmentId: enrollment?._id?.toString(),
             courseId: dto.courseId,
             batchId: dto.batchId,
             feeStructureId: dto.feeStructureId,
@@ -512,30 +540,38 @@ export class FinanceService {
 
     const sId = (invoice.studentId as any)?._id?.toString() || invoice.studentId?.toString();
 
-    // Verify Access
-    if (actorRole === UserRole.STUDENT) {
-      if (sId !== actorId) {
-        throw new ForbiddenError('Students can only view their own invoices');
-      }
-    } else if (actorRole === UserRole.GUARDIAN) {
-      const link = await GuardianLink.findOne({
-        guardianId: new mongoose.Types.ObjectId(actorId),
-        studentId: new mongoose.Types.ObjectId(sId),
-        status: 'ACTIVE',
-        verified: true,
-      }).lean();
-      if (!link) {
-        throw new ForbiddenError('Guardian is not authorized to view this student invoice');
-      }
-    }
+    await assertCanReadStudentRecord(sId, actorId, actorRole);
 
     return toInvoiceDTO(invoice);
   }
 
+  /**
+   * Resolves whose finance records a list may contain. Office roles may list everyone
+   * (`undefined`); students get themselves; guardians get their verified children.
+   */
+  private static async readableStudents(
+    requestedStudentId: string | undefined,
+    actorId: string | undefined,
+    actorRole: UserRole | undefined
+  ): Promise<mongoose.Types.ObjectId | { $in: mongoose.Types.ObjectId[] } | undefined> {
+    if (actorRole === UserRole.STUDENT) return new mongoose.Types.ObjectId(actorId);
+    if (isOfficeRole(actorRole)) {
+      return requestedStudentId ? new mongoose.Types.ObjectId(requestedStudentId) : undefined;
+    }
+    if (requestedStudentId) {
+      await assertCanReadStudentRecord(requestedStudentId, actorId, actorRole);
+      return new mongoose.Types.ObjectId(requestedStudentId);
+    }
+    if (actorRole === UserRole.GUARDIAN && actorId) {
+      return scopedIdFilter(undefined, await getVerifiedStudentIds(actorId));
+    }
+    throw new ForbiddenError('You are not authorized to view finance records');
+  }
+
   static async listInvoices(
     query: InvoiceQuery,
-    actorId?: string,
-    actorRole?: UserRole
+    actorId: string | undefined,
+    actorRole: UserRole | undefined
   ): Promise<{
     invoices: IInvoice[];
     total: number;
@@ -546,11 +582,8 @@ export class FinanceService {
     const filter: Record<string, any> = {};
 
     // Scoping based on role
-    if (actorRole === UserRole.STUDENT) {
-      filter.studentId = new mongoose.Types.ObjectId(actorId);
-    } else if (query.studentId && mongoose.Types.ObjectId.isValid(query.studentId)) {
-      filter.studentId = new mongoose.Types.ObjectId(query.studentId);
-    }
+    const studentFilter = await this.readableStudents(query.studentId, actorId, actorRole);
+    if (studentFilter) filter.studentId = studentFilter;
 
     if (query.courseId && mongoose.Types.ObjectId.isValid(query.courseId)) {
       filter.courseId = new mongoose.Types.ObjectId(query.courseId);
@@ -563,8 +596,8 @@ export class FinanceService {
     }
     if (query.search) {
       filter.$or = [
-        { invoiceNumber: { $regex: query.search.trim(), $options: 'i' } },
-        { title: { $regex: query.search.trim(), $options: 'i' } },
+        { invoiceNumber: containsText(query.search) },
+        { title: containsText(query.search) },
       ];
     }
 
@@ -605,6 +638,7 @@ export class FinanceService {
       throw new BadRequestError('Cannot waive a fully paid invoice');
     }
 
+    const previousValue = { status: invoice.status, balanceMinor: invoice.balanceMinor };
     invoice.status = InvoiceStatus.WAIVED;
     invoice.balanceMinor = 0;
     invoice.notes = invoice.notes
@@ -620,6 +654,26 @@ export class FinanceService {
       });
     }
 
+    await AuditService.record({
+      actor: {
+        id: (actor as any).userId || (actor as any)._id?.toString(),
+        name: (actor as any).name,
+        email: (actor as any).email,
+        role: (actor as any).activeRole || (actor as any).roles?.[0],
+        type: AuditActorType.USER,
+      },
+      action: AuditAction.INVOICE_WAIVED,
+      category: AuditCategory.FINANCE,
+      resourceType: 'Invoice',
+      resourceId: invoice._id.toString(),
+      scope: { studentId: invoice.studentId?.toString() },
+      previousValue,
+      newValue: { status: invoice.status, balanceMinor: 0, invoiceNumber: invoice.invoiceNumber },
+      reason: reason.trim(),
+      severity: AuditSeverity.HIGH,
+      result: AuditResult.SUCCESS,
+    });
+
     return toInvoiceDTO(invoice);
   }
 
@@ -633,79 +687,81 @@ export class FinanceService {
   ): Promise<IPayment> {
     const actorIdStr = (actor as any).userId || (actor as any)._id?.toString();
 
-    const invoice = await Invoice.findById(dto.invoiceId);
-    if (!invoice) throw new NotFoundError('Invoice');
-
-    if ([InvoiceStatus.PAID, InvoiceStatus.WAIVED, InvoiceStatus.REFUNDED].includes(invoice.status)) {
-      throw new BadRequestError(`Cannot record payment for invoice with status: ${invoice.status}`);
-    }
-
-    // Overpayment prevention
-    if (dto.amountMinor > invoice.balanceMinor) {
-      throw new BadRequestError(
-        `Payment amount (${(dto.amountMinor / 100).toFixed(2)}) exceeds outstanding invoice balance (${(invoice.balanceMinor / 100).toFixed(2)})`
-      );
-    }
-
-    // Idempotency check for external transaction ID
-    if (dto.externalTransactionId) {
-      const existingTx = await Payment.findOne({
-        externalTransactionId: dto.externalTransactionId.trim(),
-      }).lean();
-      if (existingTx) {
-        return toPaymentDTO(existingTx);
-      }
+    // A repeated gateway callback returns the payment that was already recorded
+    const externalTransactionId = dto.externalTransactionId?.trim();
+    if (externalTransactionId) {
+      const existing = await Payment.findOne({ externalTransactionId }).lean();
+      if (existing) return toPaymentDTO(existing);
     }
 
     const paymentNumber = await this.generatePaymentNumber();
     const receiptNumber = await this.generateReceiptNumber();
 
-    const payment = new Payment({
-      paymentNumber,
-      studentId: invoice.studentId,
-      invoiceId: invoice._id,
-      amountMinor: dto.amountMinor,
-      currency: invoice.currency,
-      paymentMethod: dto.paymentMethod,
-      reference: dto.reference?.trim(),
-      externalTransactionId: dto.externalTransactionId?.trim(),
-      status: FinancePaymentStatus.COMPLETED,
-      paidAt: new Date(),
-      recordedBy: new mongoose.Types.ObjectId(actorIdStr),
-      receiptNumber,
-      notes: dto.notes?.trim(),
-    });
+    // The balance check, payment and new balance must succeed or fail together, or two
+    // people recording payments at once could overpay the invoice.
+    const { invoice, payment } = await inTransaction(async (session) => {
+      const invoice = await Invoice.findById(dto.invoiceId, null, { session });
+      if (!invoice) throw new NotFoundError('Invoice');
 
-    await payment.save();
-
-    // Atomic update on Invoice
-    invoice.paidAmountMinor += dto.amountMinor;
-    invoice.balanceMinor = Math.max(0, invoice.totalAmountMinor - invoice.paidAmountMinor + invoice.refundedAmountMinor);
-
-    if (invoice.balanceMinor === 0) {
-      invoice.status = InvoiceStatus.PAID;
-      invoice.paidAt = new Date();
-    } else {
-      invoice.status = InvoiceStatus.PARTIALLY_PAID;
-    }
-    invoice.receiptNumber = receiptNumber;
-
-    await invoice.save();
-
-    // Synchronize Enrollment payment status if full tuition cleared
-    if (invoice.balanceMinor === 0 && invoice.enrollmentId) {
-      // Check if all other invoices for this enrollment are also paid
-      const outstanding = await Invoice.countDocuments({
-        enrollmentId: invoice.enrollmentId,
-        status: { $in: [InvoiceStatus.UNPAID, InvoiceStatus.PARTIALLY_PAID, InvoiceStatus.OVERDUE] },
-        balanceMinor: { $gt: 0 },
-      });
-      if (outstanding === 0) {
-        await Enrollment.findByIdAndUpdate(invoice.enrollmentId, {
-          paymentStatus: AcademicPaymentStatus.PAID,
-        });
+      if ([InvoiceStatus.PAID, InvoiceStatus.WAIVED, InvoiceStatus.REFUNDED].includes(invoice.status)) {
+        throw new BadRequestError(`Cannot record payment for invoice with status: ${invoice.status}`);
       }
-    }
+
+      // Overpayment prevention
+      if (dto.amountMinor > invoice.balanceMinor) {
+        throw new BadRequestError(
+          `Payment amount (${(dto.amountMinor / 100).toFixed(2)}) exceeds outstanding invoice balance (${(invoice.balanceMinor / 100).toFixed(2)})`
+        );
+      }
+
+      const payment = new Payment({
+        paymentNumber,
+        studentId: invoice.studentId,
+        invoiceId: invoice._id,
+        amountMinor: dto.amountMinor,
+        currency: invoice.currency,
+        paymentMethod: dto.paymentMethod,
+        reference: dto.reference?.trim(),
+        externalTransactionId,
+        status: FinancePaymentStatus.COMPLETED,
+        paidAt: new Date(),
+        recordedBy: new mongoose.Types.ObjectId(actorIdStr),
+        receiptNumber,
+        notes: dto.notes?.trim(),
+      });
+
+      await payment.save({ session });
+
+      invoice.paidAmountMinor += dto.amountMinor;
+      invoice.balanceMinor = Math.max(0, invoice.totalAmountMinor - invoice.paidAmountMinor + invoice.refundedAmountMinor);
+
+      if (invoice.balanceMinor === 0) {
+        invoice.status = InvoiceStatus.PAID;
+        invoice.paidAt = new Date();
+      } else {
+        invoice.status = InvoiceStatus.PARTIALLY_PAID;
+      }
+      invoice.receiptNumber = receiptNumber;
+
+      await invoice.save({ session });
+
+      // Synchronize Enrollment payment status if full tuition cleared
+      if (invoice.balanceMinor === 0 && invoice.enrollmentId) {
+        // Check if all other invoices for this enrollment are also paid
+        const outstanding = await Invoice.countDocuments({
+          enrollmentId: invoice.enrollmentId,
+          status: { $in: [InvoiceStatus.UNPAID, InvoiceStatus.PARTIALLY_PAID, InvoiceStatus.OVERDUE] },
+          balanceMinor: { $gt: 0 },
+        }, { session });
+        if (outstanding === 0) {
+          await Enrollment.findByIdAndUpdate(invoice.enrollmentId, {
+            paymentStatus: AcademicPaymentStatus.PAID,
+          }, { session });
+        }
+      }
+
+      return { invoice, payment };
+    });
 
     // Dispatch Notification
     try {
@@ -759,16 +815,26 @@ export class FinanceService {
     return toPaymentDTO(payment);
   }
 
-  static async getPaymentById(paymentId: string): Promise<IPayment> {
+  static async getPaymentById(
+    paymentId: string,
+    actorId: string | undefined,
+    actorRole: UserRole | undefined
+  ): Promise<IPayment> {
     const payment = await Payment.findById(paymentId)
       .populate('studentId', 'name email')
       .populate('invoiceId', 'invoiceNumber')
       .lean();
     if (!payment) throw new NotFoundError('Payment');
+    const studentId = (payment.studentId as any)?._id?.toString() || payment.studentId?.toString();
+    await assertCanReadStudentRecord(studentId, actorId, actorRole);
     return toPaymentDTO(payment);
   }
 
-  static async listPayments(query: PaymentQuery, actorId?: string, actorRole?: UserRole): Promise<{
+  static async listPayments(
+    query: PaymentQuery,
+    actorId: string | undefined,
+    actorRole: UserRole | undefined
+  ): Promise<{
     payments: IPayment[];
     total: number;
     page: number;
@@ -777,11 +843,8 @@ export class FinanceService {
   }> {
     const filter: Record<string, any> = {};
 
-    if (actorRole === UserRole.STUDENT) {
-      filter.studentId = new mongoose.Types.ObjectId(actorId);
-    } else if (query.studentId && mongoose.Types.ObjectId.isValid(query.studentId)) {
-      filter.studentId = new mongoose.Types.ObjectId(query.studentId);
-    }
+    const studentFilter = await this.readableStudents(query.studentId, actorId, actorRole);
+    if (studentFilter) filter.studentId = studentFilter;
 
     if (query.invoiceId && mongoose.Types.ObjectId.isValid(query.invoiceId)) {
       filter.invoiceId = new mongoose.Types.ObjectId(query.invoiceId);
@@ -825,6 +888,8 @@ export class FinanceService {
     const payment = await Payment.findById(paymentId).lean();
     if (!payment) throw new NotFoundError('Payment');
 
+    await assertCanReadStudentRecord(payment.studentId.toString(), actorId, actorRole);
+
     const invoice = await Invoice.findById(payment.invoiceId)
       .populate('courseId', 'title')
       .lean();
@@ -832,11 +897,6 @@ export class FinanceService {
 
     const student = await User.findById(payment.studentId).lean();
     if (!student) throw new NotFoundError('Student');
-
-    // Scoping
-    if (actorRole === UserRole.STUDENT && payment.studentId.toString() !== actorId) {
-      throw new ForbiddenError('Students can only access receipts for their own payments');
-    }
 
     return {
       receiptNumber: payment.receiptNumber,
@@ -879,7 +939,8 @@ export class FinanceService {
       {
         $match: {
           paymentId: payment._id,
-          status: { $in: [RefundStatus.APPROVED, RefundStatus.COMPLETED] },
+          // Pending requests count too, or two requests could each claim the full amount
+          status: { $in: [RefundStatus.PENDING, RefundStatus.APPROVED, RefundStatus.COMPLETED] },
         },
       },
       { $group: { _id: null, total: { $sum: '$amountMinor' } } },
@@ -954,32 +1015,47 @@ export class FinanceService {
       return toRefundDTO(refund);
     }
 
-    // Process approval
-    refund.status = RefundStatus.COMPLETED;
-    refund.approvedBy = new mongoose.Types.ObjectId(actorIdStr);
-    refund.refundedAt = new Date();
-    await refund.save();
-
-    // Adjust Invoice
-    const invoice = await Invoice.findById(refund.invoiceId);
-    if (invoice) {
-      invoice.refundedAmountMinor += refund.amountMinor;
-      invoice.balanceMinor = Math.max(0, invoice.totalAmountMinor - invoice.paidAmountMinor + invoice.refundedAmountMinor);
-
-      if (invoice.balanceMinor > 0) {
-        invoice.status = invoice.paidAmountMinor > 0 ? InvoiceStatus.PARTIALLY_PAID : InvoiceStatus.UNPAID;
-      } else if (invoice.paidAmountMinor >= invoice.totalAmountMinor) {
-        invoice.status = InvoiceStatus.PAID;
+    // Completing the refund and restoring the balance must succeed or fail together
+    const completed = await inTransaction(async (session) => {
+      const refund = await Refund.findById(refundId, null, { session });
+      if (!refund) throw new NotFoundError('Refund');
+      if (refund.status !== RefundStatus.PENDING) {
+        throw new BadRequestError(`Refund is already in status: ${refund.status}`);
       }
-      await invoice.save();
 
-      // Synchronize Enrollment status if liability restored
-      if (invoice.balanceMinor > 0 && invoice.enrollmentId) {
-        await Enrollment.findByIdAndUpdate(invoice.enrollmentId, {
-          paymentStatus: AcademicPaymentStatus.PENDING,
-        });
+      const invoice = await Invoice.findById(refund.invoiceId, null, { session });
+      if (invoice && refund.amountMinor > invoice.paidAmountMinor - invoice.refundedAmountMinor) {
+        throw new BadRequestError('Refund exceeds the amount still held for this invoice');
       }
-    }
+
+      refund.status = RefundStatus.COMPLETED;
+      refund.approvedBy = new mongoose.Types.ObjectId(actorIdStr);
+      refund.refundedAt = new Date();
+      await refund.save({ session });
+
+      if (invoice) {
+        invoice.refundedAmountMinor += refund.amountMinor;
+        invoice.balanceMinor = Math.max(
+          0,
+          invoice.totalAmountMinor - invoice.paidAmountMinor + invoice.refundedAmountMinor
+        );
+        if (invoice.balanceMinor > 0) {
+          invoice.status = invoice.paidAmountMinor > 0 ? InvoiceStatus.PARTIALLY_PAID : InvoiceStatus.UNPAID;
+        } else if (invoice.paidAmountMinor >= invoice.totalAmountMinor) {
+          invoice.status = InvoiceStatus.PAID;
+        }
+        await invoice.save({ session });
+
+        if (invoice.balanceMinor > 0 && invoice.enrollmentId) {
+          await Enrollment.findByIdAndUpdate(
+            invoice.enrollmentId,
+            { paymentStatus: AcademicPaymentStatus.PENDING },
+            { session }
+          );
+        }
+      }
+      return refund;
+    });
 
     // Dispatch Notification
     try {
@@ -987,13 +1063,13 @@ export class FinanceService {
         type: NotificationType.REFUND_PROCESSED,
         category: NotificationCategory.FINANCE,
         priority: NotificationPriority.IMPORTANT,
-        recipientUserIds: [refund.studentId.toString()],
-        title: `Refund Processed: ${refund.refundNumber}`,
-        body: `A refund of ${refund.currency} ${(refund.amountMinor / 100).toFixed(2)} has been completed for reason: ${refund.reason}.`,
+        recipientUserIds: [completed.studentId.toString()],
+        title: `Refund Processed: ${completed.refundNumber}`,
+        body: `A refund of ${completed.currency} ${(completed.amountMinor / 100).toFixed(2)} has been completed for reason: ${completed.reason}.`,
         actionUrl: '/student/finance',
         metadata: {
-          refundNumber: refund.refundNumber,
-          amountMinor: refund.amountMinor,
+          refundNumber: completed.refundNumber,
+          amountMinor: completed.amountMinor,
         },
       });
     } catch (err) {
@@ -1011,19 +1087,19 @@ export class FinanceService {
       action: AuditAction.REFUND_APPROVED,
       category: AuditCategory.FINANCE,
       resourceType: 'Refund',
-      resourceId: refund._id.toString(),
+      resourceId: completed._id.toString(),
       previousValue: { status: RefundStatus.PENDING },
       newValue: {
         status: RefundStatus.COMPLETED,
-        amountMinor: refund.amountMinor,
-        refundNumber: refund.refundNumber,
+        amountMinor: completed.amountMinor,
+        refundNumber: completed.refundNumber,
       },
-      reason: refund.reason,
+      reason: completed.reason,
       severity: AuditSeverity.HIGH,
       result: AuditResult.SUCCESS,
     });
 
-    return toRefundDTO(refund);
+    return toRefundDTO(completed);
   }
 
   static async listRefunds(): Promise<IRefund[]> {
@@ -1104,7 +1180,7 @@ export class FinanceService {
       return {
         cleared: true,
         totalOutstandingMinor: 0,
-        currency: 'USD',
+        currency: getEnv().DEFAULT_CURRENCY,
         unpaidInvoices: [],
         reasons: [],
       };
@@ -1132,7 +1208,7 @@ export class FinanceService {
     return {
       cleared: totalOutstanding === 0,
       totalOutstandingMinor: totalOutstanding,
-      currency: invoices[0]?.currency || 'USD',
+      currency: invoices[0]?.currency || getEnv().DEFAULT_CURRENCY,
       unpaidInvoices,
       reasons,
     };
@@ -1143,10 +1219,11 @@ export class FinanceService {
   // ==========================================================================
 
   static async getFinanceSummary(): Promise<IFinanceSummary> {
+    // Totals of different currencies cannot be added up, so report the most used one
     const [stats] = await Invoice.aggregate([
       {
         $group: {
-          _id: null,
+          _id: '$currency',
           totalInvoicedMinor: { $sum: '$totalAmountMinor' },
           totalCollectedMinor: { $sum: '$paidAmountMinor' },
           totalOutstandingMinor: { $sum: '$balanceMinor' },
@@ -1161,6 +1238,8 @@ export class FinanceService {
           },
         },
       },
+      { $sort: { invoicesCount: -1 } },
+      { $limit: 1 },
     ]);
 
     return {
@@ -1169,7 +1248,7 @@ export class FinanceService {
       totalOutstandingMinor: stats?.totalOutstandingMinor || 0,
       totalRefundedMinor: stats?.totalRefundedMinor || 0,
       totalDiscountsMinor: stats?.totalDiscountsMinor || 0,
-      currency: 'USD',
+      currency: stats?._id || getEnv().DEFAULT_CURRENCY,
       invoicesCount: stats?.invoicesCount || 0,
       paidInvoicesCount: stats?.paidInvoicesCount || 0,
       overdueInvoicesCount: stats?.overdueInvoicesCount || 0,

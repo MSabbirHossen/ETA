@@ -53,43 +53,7 @@ export class CMSService {
   static async getSiteSettings(): Promise<ISiteSettings> {
     let settings = await SiteSettingsModel.findOne();
     if (!settings) {
-      settings = await SiteSettingsModel.create({
-        academyName: 'Exploratory Training Academy',
-        tagline: 'Empowering future leaders through world-class technical education',
-        aboutText:
-          'Exploratory Training Academy (ETA) is a premier academic institution dedicated to cultivating engineering excellence, cutting-edge research, and leadership in emerging technologies.',
-        missionText:
-          'To empower learners worldwide with rigorous technical knowledge, applied problem-solving skills, and ethical leadership.',
-        visionText:
-          'To be globally recognized as the benchmark institution for modern technical, computational, and exploratory education.',
-        contactEmail: 'admissions@eta.edu',
-        contactPhone: '+1 (555) 382-2026',
-        address: '100 Innovation Boulevard, Tech Campus, Academic City',
-        workingHours: 'Monday – Friday: 8:00 AM – 6:00 PM UTC',
-        socialLinks: {
-          linkedin: 'https://linkedin.com/school/eta-academy',
-          twitter: 'https://twitter.com/eta_academy',
-          github: 'https://github.com/eta-academy',
-          youtube: 'https://youtube.com/@eta_academy',
-        },
-        primaryCtaText: 'Apply for Admission',
-        primaryCtaLink: '/admissions/apply',
-        secondaryCtaText: 'Verify Credential',
-        secondaryCtaLink: '/certificate/verify',
-        copyrightText: '© 2026 Exploratory Training Academy (ETA). All rights reserved.',
-        footerQuickLinks: [
-          { label: 'Academic Programs', url: '/courses', isExternal: false },
-          { label: 'Admissions & Aid', url: '/admissions/apply', isExternal: false },
-          { label: 'Credential Verification', url: '/certificate/verify', isExternal: false },
-          { label: 'Academic Calendar', url: '/calendar', isExternal: false },
-          { label: 'Campus Notices', url: '/announcements', isExternal: false },
-        ],
-        metaTitle: 'Exploratory Training Academy (ETA) | World-Class Technical Academy',
-        metaDescription:
-          'Exploratory Training Academy is a premier academic institution providing world-class education in engineering, applied computing, and leadership.',
-        keywords: ['ETA', 'Technical Academy', 'Software Engineering', 'Artificial Intelligence', 'Accredited Credentials'],
-        status: CMSContentStatus.PUBLISHED,
-      });
+      settings = await SiteSettingsModel.create({});
     }
     return toSiteSettingsDTO(settings);
   }
@@ -134,20 +98,7 @@ export class CMSService {
   static async getHero(): Promise<IHeroSection> {
     let hero = await HeroSectionModel.findOne();
     if (!hero) {
-      hero = await HeroSectionModel.create({
-        eyebrow: 'ADMISSIONS OPEN FOR ACADEMIC YEAR 2026',
-        title: 'Pioneering Excellence in',
-        highlightedTitle: 'Applied Engineering & Computing',
-        description:
-          'Join an elite community of scholars and practitioners. Experience immersive curriculum, world-class faculty mentorship, and verifiable digital credentials.',
-        primaryCtaText: 'Apply Now',
-        primaryCtaLink: '/admissions/apply',
-        secondaryCtaText: 'Explore Programs',
-        secondaryCtaLink: '/courses',
-        badgeText: 'Top-Ranked Technical Academy 2026',
-        enabled: true,
-        status: CMSContentStatus.PUBLISHED,
-      });
+      hero = await HeroSectionModel.create({});
     }
     return toHeroSectionDTO(hero);
   }
@@ -186,46 +137,7 @@ export class CMSService {
       filter.status = CMSContentStatus.PUBLISHED;
     }
 
-    let stats = await StatisticItemModel.find(filter).sort({ sortOrder: 1, createdAt: 1 }).lean();
-    if (stats.length === 0 && !includeDrafts) {
-      // Seed default statistics if empty
-      const defaults = [
-        {
-          label: 'Active Scholars',
-          value: '1,250+',
-          isDynamic: true,
-          dynamicSource: 'students',
-          sortOrder: 1,
-          status: CMSContentStatus.PUBLISHED,
-        },
-        {
-          label: 'Specialized Courses',
-          value: '45+',
-          isDynamic: true,
-          dynamicSource: 'courses',
-          sortOrder: 2,
-          status: CMSContentStatus.PUBLISHED,
-        },
-        {
-          label: 'Verified Credentials',
-          value: '3,800+',
-          isDynamic: true,
-          dynamicSource: 'certificates',
-          sortOrder: 3,
-          status: CMSContentStatus.PUBLISHED,
-        },
-        {
-          label: 'Academic Satisfaction',
-          value: '4.9 / 5.0',
-          isDynamic: false,
-          dynamicSource: 'none',
-          sortOrder: 4,
-          status: CMSContentStatus.PUBLISHED,
-        },
-      ];
-      await StatisticItemModel.insertMany(defaults);
-      stats = await StatisticItemModel.find(filter).sort({ sortOrder: 1, createdAt: 1 }).lean();
-    }
+    const stats = await StatisticItemModel.find(filter).sort({ sortOrder: 1, createdAt: 1 }).lean();
 
     return stats.map((item) => toStatisticItemDTO(item));
   }
@@ -268,51 +180,7 @@ export class CMSService {
       filter.status = CMSContentStatus.PUBLISHED;
     }
 
-    let profiles = await LeadershipProfileModel.find(filter).sort({ sortOrder: 1, createdAt: 1 }).lean();
-    if (profiles.length === 0 && !includeDrafts) {
-      // Seed default institutional leadership
-      const defaults = [
-        {
-          name: 'Prof. Tariq Al-Mansoor, Ph.D.',
-          designation: 'Dean of Computing & Academic Director',
-          biography:
-            'Former research scientist at leading global labs with 20+ years of experience in distributed systems, distributed algorithms, and high-performance computing.',
-          sortOrder: 1,
-          socialLinks: {
-            linkedin: 'https://linkedin.com',
-            twitter: 'https://twitter.com',
-            email: 'dean@eta.edu',
-          },
-          status: CMSContentStatus.PUBLISHED,
-        },
-        {
-          name: 'Dr. Sarah Jenkins, D.Sc.',
-          designation: 'Chair of Applied AI & Machine Learning',
-          biography:
-            'Leading researcher in autonomous systems and neural representations. Passionate about empowering students through applied machine learning pipelines.',
-          sortOrder: 2,
-          socialLinks: {
-            linkedin: 'https://linkedin.com',
-            email: 'sjenkins@eta.edu',
-          },
-          status: CMSContentStatus.PUBLISHED,
-        },
-        {
-          name: 'Eng. Marcus Vance, M.Eng.',
-          designation: 'Head of Industry Partnerships & Career Mentorship',
-          biography:
-            'Veteran engineering leader bridging the gap between academy research and modern high-scale engineering organizations.',
-          sortOrder: 3,
-          socialLinks: {
-            linkedin: 'https://linkedin.com',
-            twitter: 'https://twitter.com',
-          },
-          status: CMSContentStatus.PUBLISHED,
-        },
-      ];
-      await LeadershipProfileModel.insertMany(defaults);
-      profiles = await LeadershipProfileModel.find(filter).sort({ sortOrder: 1, createdAt: 1 }).lean();
-    }
+    const profiles = await LeadershipProfileModel.find(filter).sort({ sortOrder: 1, createdAt: 1 }).lean();
 
     return profiles.map((p) => toLeadershipProfileDTO(p));
   }
@@ -356,44 +224,7 @@ export class CMSService {
       filter.status = CMSContentStatus.PUBLISHED;
     }
 
-    let items = await TestimonialModel.find(filter).sort({ featured: -1, sortOrder: 1, createdAt: 1 }).lean();
-    if (items.length === 0 && !includeDrafts) {
-      // Seed default verified alumni testimonials
-      const defaults = [
-        {
-          name: 'Amina Rahman',
-          role: 'Full-Stack Engineer, Class of 2025',
-          quote:
-            'The rigorous hands-on projects and transparent grading gave me the confidence to transition into enterprise software engineering. ETA sets a gold standard.',
-          rating: 5,
-          featured: true,
-          sortOrder: 1,
-          status: CMSContentStatus.PUBLISHED,
-        },
-        {
-          name: 'Zaid Al-Harbi',
-          role: 'Machine Learning Specialist, Class of 2025',
-          quote:
-            'The digital credential verification system made my resume stand out immediately to top-tier hiring managers. The instructors are exceptional industry veterans.',
-          rating: 5,
-          featured: true,
-          sortOrder: 2,
-          status: CMSContentStatus.PUBLISHED,
-        },
-        {
-          name: 'Elena Rostova',
-          role: 'Systems Architect, Class of 2024',
-          quote:
-            'ETA provided me with foundational computer science principles combined with modern engineering frameworks. Best decision for my academic journey.',
-          rating: 5,
-          featured: true,
-          sortOrder: 3,
-          status: CMSContentStatus.PUBLISHED,
-        },
-      ];
-      await TestimonialModel.insertMany(defaults);
-      items = await TestimonialModel.find(filter).sort({ featured: -1, sortOrder: 1, createdAt: 1 }).lean();
-    }
+    const items = await TestimonialModel.find(filter).sort({ featured: -1, sortOrder: 1, createdAt: 1 }).lean();
 
     return items.map((item) => toTestimonialDTO(item));
   }
@@ -438,54 +269,7 @@ export class CMSService {
       filter.status = CMSContentStatus.PUBLISHED;
     }
 
-    let items = await FAQItemModel.find(filter).sort({ sortOrder: 1, createdAt: 1 }).lean();
-    if (items.length === 0 && !includeDrafts) {
-      // Seed default institutional FAQs
-      const defaults = [
-        {
-          question: 'What are the admissions requirements for ETA programs?',
-          answer:
-            'Applicants must submit an online application via our admissions portal, including academic transcripts, proof of prerequisite coursework, and an identity document. Selected candidates may be invited for an entrance assessment or interview.',
-          category: 'Admissions',
-          sortOrder: 1,
-          status: CMSContentStatus.PUBLISHED,
-        },
-        {
-          question: 'Are ETA certificates and credentials digitally verifiable?',
-          answer:
-            'Yes. All credentials issued by ETA carry a unique cryptographic verification code and can be verified publicly at any time through our Certificate Verification portal without requiring an account.',
-          category: 'Accreditation',
-          sortOrder: 2,
-          status: CMSContentStatus.PUBLISHED,
-        },
-        {
-          question: 'Are courses delivered online, on-campus, or hybrid?',
-          answer:
-            'ETA offers both fully synchronous online cohorts and immersive hybrid sessions. All lecture materials, recorded sessions, and lab exercises are accessible 24/7 through our unified learning portal.',
-          category: 'Academics',
-          sortOrder: 3,
-          status: CMSContentStatus.PUBLISHED,
-        },
-        {
-          question: 'What financial aid, installment plans, or scholarships are available?',
-          answer:
-            'We provide merit-based scholarships, institutional discounts, and flexible installment payment schedules managed seamlessly through our student finance portal.',
-          category: 'Finance',
-          sortOrder: 4,
-          status: CMSContentStatus.PUBLISHED,
-        },
-        {
-          question: 'How do students receive academic guidance and faculty mentorship?',
-          answer:
-            'Every enrolled cohort has assigned course instructors and dedicated academic advisors reachable via the platform messaging and scheduled office hours.',
-          category: 'Student Support',
-          sortOrder: 5,
-          status: CMSContentStatus.PUBLISHED,
-        },
-      ];
-      await FAQItemModel.insertMany(defaults);
-      items = await FAQItemModel.find(filter).sort({ sortOrder: 1, createdAt: 1 }).lean();
-    }
+    const items = await FAQItemModel.find(filter).sort({ sortOrder: 1, createdAt: 1 }).lean();
 
     return items.map((item) => toFAQItemDTO(item));
   }
@@ -549,7 +333,7 @@ export class CMSService {
             });
             return {
               ...stat,
-              value: count > 0 ? `${count.toLocaleString()}+` : stat.value,
+              value: count.toLocaleString('en'),
             };
           }
 
@@ -559,7 +343,7 @@ export class CMSService {
             });
             return {
               ...stat,
-              value: count > 0 ? `${count}+` : stat.value,
+              value: String(count),
             };
           }
 
@@ -569,7 +353,7 @@ export class CMSService {
             });
             return {
               ...stat,
-              value: count > 0 ? `${count.toLocaleString()}+` : stat.value,
+              value: count.toLocaleString('en'),
             };
           }
         } catch {

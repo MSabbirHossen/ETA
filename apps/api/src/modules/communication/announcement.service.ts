@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import {
+import { EnrollmentStatus,
   AnnouncementAudience,
   AnnouncementPriority,
   AnnouncementStatus,
@@ -17,6 +17,7 @@ import { Batch } from '../academic/batch.model.js';
 import { Enrollment } from '../academic/enrollment.model.js';
 import { GuardianLink } from '../users/guardian-link.model.js';
 import { ValidationError, NotFoundError, ForbiddenError } from '../../common/errors.js';
+import { containsText } from '../../common/text.js';
 
 export class AnnouncementService {
   /**
@@ -342,6 +343,7 @@ export class AnnouncementService {
     );
 
     const filter: Record<string, any> = {};
+    const conditions: Record<string, any>[] = [];
     const isAdminOrStaff =
       activeRole === UserRole.ADMIN ||
       activeRole === UserRole.SUPER_ADMIN ||
@@ -351,10 +353,9 @@ export class AnnouncementService {
       filter.priority = query.priority;
     }
     if (query.search) {
-      filter.$or = [
-        { title: { $regex: query.search, $options: 'i' } },
-        { body: { $regex: query.search, $options: 'i' } },
-      ];
+      conditions.push({
+        $or: [{ title: containsText(query.search) }, { body: containsText(query.search) }],
+      });
     }
 
     // Unauthenticated (Visitor) View: Only public published active announcements
@@ -362,9 +363,7 @@ export class AnnouncementService {
       filter.status = AnnouncementStatus.PUBLISHED;
       filter['audience.audienceType'] = AnnouncementAudience.PUBLIC;
       filter.publishAt = { $lte: now };
-      filter.$and = [
-        { $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] },
-      ];
+      conditions.push({ $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] });
     } else if (isAdminOrStaff) {
       // Admins & staff see everything or apply explicit filter
       if (query.status) {
@@ -383,9 +382,7 @@ export class AnnouncementService {
       // Authenticated Student, Teacher, Guardian: Must match audience rules
       filter.status = AnnouncementStatus.PUBLISHED;
       filter.publishAt = { $lte: now };
-      filter.$and = [
-        { $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] },
-      ];
+      conditions.push({ $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] });
 
       const audienceConditions: Record<string, any>[] = [
         { 'audience.audienceType': AnnouncementAudience.PUBLIC },
@@ -398,7 +395,7 @@ export class AnnouncementService {
         // Retrieve enrolled courses & batches
         const enrollments = await Enrollment.find({
           studentId: new mongoose.Types.ObjectId(user._id),
-          status: 'active',
+          status: EnrollmentStatus.ACTIVE,
         })
           .select('courseId batchId')
           .lean();
@@ -446,7 +443,7 @@ export class AnnouncementService {
           const studentIds = links.map((l) => l.studentId);
           const enrollments = await Enrollment.find({
             studentId: { $in: studentIds },
-            status: 'active',
+            status: EnrollmentStatus.ACTIVE,
           })
             .select('courseId batchId')
             .lean();
@@ -464,8 +461,10 @@ export class AnnouncementService {
         }
       }
 
-      filter.$or = audienceConditions;
+      conditions.push({ $or: audienceConditions });
     }
+
+    if (conditions.length > 0) filter.$and = conditions;
 
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;

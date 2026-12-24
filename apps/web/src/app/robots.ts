@@ -1,7 +1,7 @@
 import type { MetadataRoute } from 'next';
 
 /**
- * Production robots.txt configuration — PRD §103, §104
+ * Production robots.txt configuration
  * Allows indexing of public informational, admission, and course pages.
  * Disallows indexing of private dashboards, administrative surfaces, search results, and API routes.
  */

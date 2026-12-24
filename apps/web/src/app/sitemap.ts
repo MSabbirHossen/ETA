@@ -1,7 +1,7 @@
 import type { MetadataRoute } from 'next';
 
 /**
- * Production sitemap.xml configuration — PRD §103, §104
+ * Production sitemap.xml configuration
  * Generates canonical XML sitemap containing only public-facing educational,
  * course, admission, and public content pages.
  */

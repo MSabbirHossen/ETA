@@ -275,7 +275,8 @@ describe('Assignment & Submission Engine (Phase 4A)', () => {
   describe('2. Access Control & Student IDOR Protection', () => {
     it('should filter assignments to only published ones for enrolled batches for students', async () => {
       vi.mocked(Enrollment.find).mockReturnValue({
-        select: vi.fn().mockResolvedValue([
+        select: vi.fn().mockReturnThis(),
+        lean: vi.fn().mockResolvedValue([
           { batchId: new mongoose.Types.ObjectId(batchId) },
         ]),
       } as any);
@@ -337,15 +338,17 @@ describe('Assignment & Submission Engine (Phase 4A)', () => {
         _id: new mongoose.Types.ObjectId(assignmentId),
         batchId: new mongoose.Types.ObjectId(otherBatchId),
         status: AssignmentStatus.PUBLISHED,
+        publishDate: new Date(Date.now() - 3600000),
       } as any);
 
-      vi.mocked(Enrollment.findOne).mockReturnValue({
-        lean: vi.fn().mockResolvedValue(null),
+      vi.mocked(Enrollment.find).mockReturnValue({
+        select: vi.fn().mockReturnThis(),
+        lean: vi.fn().mockResolvedValue([]),
       } as any);
 
       await expect(
         AssignmentService.getAssignmentById(assignmentId, mockStudentUser, UserRole.STUDENT),
-      ).rejects.toThrow('You are not enrolled in the cohort');
+      ).rejects.toThrow('You are not enrolled in the batch');
     });
   });
 

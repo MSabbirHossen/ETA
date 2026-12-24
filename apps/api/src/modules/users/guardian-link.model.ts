@@ -1,7 +1,16 @@
 import mongoose, { Schema, type Document, type Model } from 'mongoose';
 import type { IGuardianLink } from '@eta/types';
 
-export interface GuardianLinkDocument extends Omit<IGuardianLink, '_id' | 'createdAt' | 'updatedAt'>, Document {
+export interface GuardianLinkDocument extends Omit<
+      IGuardianLink,
+      '_id' | 'createdAt' | 'updatedAt' | 'guardianId' | 'studentId' | 'verifiedBy' | 'verifiedAt' | 'linkedBy'
+    >,
+    Document {
+  guardianId: mongoose.Types.ObjectId;
+  studentId: mongoose.Types.ObjectId;
+  verifiedBy?: mongoose.Types.ObjectId | null;
+  verifiedAt?: Date | null;
+  linkedBy?: mongoose.Types.ObjectId | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -9,13 +18,13 @@ export interface GuardianLinkDocument extends Omit<IGuardianLink, '_id' | 'creat
 const guardianLinkSchema = new Schema<GuardianLinkDocument>(
   {
     guardianId: {
-      type: Schema.Types.ObjectId as unknown as typeof String,
+      type: Schema.Types.ObjectId,
       ref: 'User',
       required: [true, 'Guardian ID is required'],
       index: true,
     },
     studentId: {
-      type: Schema.Types.ObjectId as unknown as typeof String,
+      type: Schema.Types.ObjectId,
       ref: 'User',
       required: [true, 'Student ID is required'],
       index: true,
@@ -38,7 +47,7 @@ const guardianLinkSchema = new Schema<GuardianLinkDocument>(
       index: true,
     },
     verifiedBy: {
-      type: Schema.Types.ObjectId as unknown as typeof String,
+      type: Schema.Types.ObjectId,
       ref: 'User',
       default: null,
     },
@@ -47,7 +56,7 @@ const guardianLinkSchema = new Schema<GuardianLinkDocument>(
       default: null,
     },
     linkedBy: {
-      type: Schema.Types.ObjectId as unknown as typeof String,
+      type: Schema.Types.ObjectId,
       ref: 'User',
       default: null,
     },

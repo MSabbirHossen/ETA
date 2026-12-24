@@ -6,6 +6,7 @@ import {
   type ICourse,
   type SupportedLanguage,
 } from '@eta/types';
+import { refToJson } from '../../common/serialize.js';
 
 export interface CourseDocument extends Document {
   programId?: mongoose.Types.ObjectId | null;
@@ -127,8 +128,8 @@ const courseSchema = new Schema<CourseDocument>(
     toJSON: {
       transform(_doc, ret: Record<string, any>) {
         ret._id = ret._id.toString();
-        if (ret.programId) ret.programId = ret.programId.toString();
-        ret.teacherIds = (ret.teacherIds || []).map((id: any) => id.toString());
+        ret.programId = refToJson(ret.programId);
+        ret.teacherIds = (ret.teacherIds || []).map(refToJson);
         delete ret.__v;
         return ret;
       },

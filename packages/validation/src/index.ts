@@ -1,4 +1,4 @@
-export { paginationSchema, objectIdSchema, emailSchema } from './common';
+export { paginationSchema, objectIdSchema, emailSchema, toUpdateSchema } from './common';
 export {
   syncUserSchema,
   updateProfileSchema,

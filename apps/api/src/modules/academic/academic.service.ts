@@ -29,6 +29,7 @@ import {
   toIEnrollment,
   type EnrollmentDocument,
 } from './enrollment.model';
+import type { AcademicAccess } from '../../common/academic-access.js';
 import { RAGIngestionService } from '../ai/rag/rag-ingestion.service.js';
 import { AIIndexSyncService } from '../ai/services/sync.service.js';
 import { User } from '../users/user.model';
@@ -39,6 +40,7 @@ import {
   BatchStatus,
   ModuleStatus,
   EnrollmentStatus,
+  CourseVisibility,
   type IProgram,
   type ICourse,
   type IBatch,
@@ -111,13 +113,13 @@ export class AcademicService {
     return toIProgram(program);
   }
 
-  async getProgram(idOrSlug: string): Promise<IProgram> {
+  async getProgram(idOrSlug: string, includeUnpublished = false): Promise<IProgram> {
     const isId = mongoose.Types.ObjectId.isValid(idOrSlug);
     const program = isId
       ? await Program.findById(idOrSlug)
       : await Program.findOne({ slug: idOrSlug });
 
-    if (!program) {
+    if (!program || (!includeUnpublished && program.status !== ProgramStatus.ACTIVE)) {
       throw new NotFoundError(`Program '${idOrSlug}' not found`);
     }
     return toIProgram(program);
@@ -258,33 +260,52 @@ export class AcademicService {
     return toICourse(course);
   }
 
-  async getCourse(idOrSlug: string): Promise<ICourse> {
+  async getCourse(idOrSlug: string, access: AcademicAccess): Promise<ICourse> {
     const isId = mongoose.Types.ObjectId.isValid(idOrSlug);
     const course = isId
       ? await Course.findById(idOrSlug)
       : await Course.findOne({ slug: idOrSlug });
 
-    if (!course) {
+    const canRead =
+      course &&
+      (access.unrestricted ||
+        access.courseIds.includes(course._id.toString()) ||
+        (course.status === CourseStatus.ACTIVE && course.visibility === CourseVisibility.PUBLIC));
+    if (!course || !canRead) {
       throw new NotFoundError(`Course '${idOrSlug}' not found`);
     }
     return toICourse(course);
   }
 
+  /**
+   * Visitors see published public courses, plus any course they study or teach.
+   * `mine` narrows the list to the latter. The office sees everything.
+   */
   async listCourses(query: {
+    mine?: boolean;
     programId?: string;
     status?: CourseStatus;
     level?: string;
     page?: number;
     limit?: number;
-  }): Promise<{ courses: ICourse[]; meta: PaginationMeta }> {
+  }, access: AcademicAccess): Promise<{ courses: ICourse[]; meta: PaginationMeta }> {
     const page = Math.max(1, query.page || 1);
-    const limit = Math.min(100, Math.max(1, query.limit || 20));
+    const limit = Math.min(100, Math.max(1, query.limit || 100));
     const skip = (page - 1) * limit;
 
     const filter: Record<string, unknown> = {};
     if (query.programId) filter.programId = query.programId;
     if (query.status) filter.status = query.status;
     if (query.level) filter.level = query.level;
+
+    if (!access.unrestricted) {
+      const own = { _id: { $in: access.courseIds } };
+      filter.$and = [
+        query.mine
+          ? own
+          : { $or: [own, { status: CourseStatus.ACTIVE, visibility: CourseVisibility.PUBLIC }] },
+      ];
+    }
 
     const [total, docs] = await Promise.all([
       Course.countDocuments(filter),
@@ -401,18 +422,24 @@ export class AcademicService {
   }
 
   async listBatches(query: {
+    mine?: boolean;
     courseId?: string;
     status?: BatchStatus;
     page?: number;
     limit?: number;
-  }): Promise<{ batches: IBatch[]; meta: PaginationMeta }> {
+  }, access: AcademicAccess): Promise<{ batches: IBatch[]; meta: PaginationMeta }> {
     const page = Math.max(1, query.page || 1);
-    const limit = Math.min(100, Math.max(1, query.limit || 20));
+    const limit = Math.min(100, Math.max(1, query.limit || 100));
     const skip = (page - 1) * limit;
 
     const filter: Record<string, unknown> = {};
     if (query.courseId) filter.courseId = query.courseId;
     if (query.status) filter.status = query.status;
+
+    if (!access.unrestricted) {
+      const own = { _id: { $in: access.batchIds } };
+      filter.$and = [query.mine ? own : { $or: [own, { status: { $ne: BatchStatus.ARCHIVED } }] }];
+    }
 
     const [total, docs] = await Promise.all([
       Batch.countDocuments(filter),
@@ -572,9 +599,23 @@ export class AcademicService {
     return toIModule(mod);
   }
 
-  async listModules(subjectId: string): Promise<IModule[]> {
-    const docs = await Module.find({ subjectId }).sort({ sequence: 1, createdAt: 1 });
-    return docs.map(toIModule);
+  /** Modules of one subject, one course, or every course the person may read. */
+  async listModules(
+    query: { subjectId?: string; courseId?: string },
+    access: AcademicAccess,
+  ): Promise<IModule[]> {
+    const subjectFilter: Record<string, unknown> = {};
+    if (query.subjectId) subjectFilter._id = query.subjectId;
+    if (query.courseId) subjectFilter.courseId = query.courseId;
+    if (!access.unrestricted) {
+      subjectFilter.$and = [{ courseId: { $in: access.courseIds } }];
+    }
+    const subjects = await Subject.find(subjectFilter).select('_id courseId').lean();
+    const courseOf = new Map(subjects.map((subject) => [subject._id.toString(), subject.courseId.toString()]));
+    const docs = await Module.find({ subjectId: { $in: subjects.map((subject) => subject._id) } })
+      .sort({ sequence: 1, createdAt: 1 })
+      .limit(500);
+    return docs.map((doc) => ({ ...toIModule(doc), courseId: courseOf.get(doc.subjectId.toString()) }));
   }
 
   // =========================================================================
@@ -672,6 +713,10 @@ export class AcademicService {
 
     const previousStatus = enrollment.status;
     enrollment.status = status;
+    if (status === EnrollmentStatus.COMPLETED) {
+      // The office marks a student as finished; certificates require full progress
+      enrollment.progress.completionPercentage = 100;
+    }
     await enrollment.save();
 
     await AuditService.record({
@@ -728,8 +773,16 @@ export class AcademicService {
       Enrollment.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
     ]);
 
+    const students = await User.find({ _id: { $in: docs.map((doc) => doc.studentId) } })
+      .select('name')
+      .lean();
+    const names = new Map(students.map((student) => [student._id.toString(), student.name]));
+
     return {
-      enrollments: docs.map(toIEnrollment),
+      enrollments: docs.map((doc) => ({
+        ...toIEnrollment(doc),
+        studentName: names.get(doc.studentId.toString()),
+      })),
       meta: calculatePaginationMeta(total, page, limit),
     };
   }

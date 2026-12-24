@@ -115,6 +115,15 @@ export class AssignmentController {
     }
   }
 
+  static async listMySubmissions(req: Request, res: Response, next: NextFunction) {
+    try {
+      const submissions = await AssignmentService.listStudentSubmissions(req.user!._id.toString());
+      sendSuccess(res, submissions);
+    } catch (error) {
+      next(error);
+    }
+  }
+
   static async getMySubmissions(req: Request, res: Response, next: NextFunction) {
     try {
       if (!req.user) throw new UnauthorizedError();

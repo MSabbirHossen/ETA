@@ -19,7 +19,7 @@ describe('Phase 17 — PWA, Offline-First Support, Caching & Performance (PRD §
       expect(manifest.start_url).toBe('/');
       expect(manifest.scope).toBe('/');
       expect(manifest.theme_color).toBe('#073C84');
-      expect(manifest.background_color).toBe('#060E1A');
+      expect(manifest.background_color).toBe('#F3F6FA');
     });
 
     it('defines required 192x192, 256x256, and 512x512 icons with valid files', () => {
@@ -52,10 +52,8 @@ describe('Phase 17 — PWA, Offline-First Support, Caching & Performance (PRD §
 
       expect(swCode).toContain('SW_VERSION');
       expect(swCode).toContain('STATIC_CACHE');
-      expect(swCode).toContain('PUBLIC_CACHE');
       expect(swCode).toContain('OFFLINE_CACHE');
       expect(swCode).toContain('MAX_STATIC_CACHE_ITEMS');
-      expect(swCode).toContain('MAX_PUBLIC_CACHE_ITEMS');
     });
 
     it('does NOT call skipWaiting unconditionally on install, preserving unsaved form safety', () => {
@@ -71,22 +69,10 @@ describe('Phase 17 — PWA, Offline-First Support, Caching & Performance (PRD §
       expect(swCode).toContain('self.skipWaiting()');
     });
 
-    it('enforces sensitive endpoint denylist including reports, audit-logs, and assignments', () => {
+    it('never stores an API answer', () => {
       const swCode = fs.readFileSync(swPath, 'utf8');
-
-      expect(swCode).toContain('/api/v1/finance');
-      expect(swCode).toContain('/api/v1/analytics');
-      expect(swCode).toContain('/api/v1/reports');
-      expect(swCode).toContain('/api/v1/audit');
-      expect(swCode).toContain('/api/v1/audit-logs');
-      expect(swCode).toContain('/api/v1/messages');
-      expect(swCode).toContain('/api/v1/notifications');
-      expect(swCode).toContain('/api/v1/gradebook');
-      expect(swCode).toContain('/api/v1/attendance');
-      expect(swCode).toContain('/api/v1/assessments');
-      expect(swCode).toContain('/api/v1/assignments');
-      expect(swCode).toContain('/api/v1/auth');
-      expect(swCode).toContain('/api/v1/certificates');
+      expect(swCode).toContain("url.pathname.startsWith('/api/')");
+      expect(swCode.indexOf("url.pathname.startsWith('/api/')")).toBeLessThan(swCode.indexOf('respondWith'));
     });
 
     it('bypasses cache when Authorization header is present', () => {
@@ -94,7 +80,7 @@ describe('Phase 17 — PWA, Offline-First Support, Caching & Performance (PRD §
       expect(swCode).toContain("request.headers.has('Authorization')");
     });
 
-    it('only caches successful HTTP 200 responses for static and public content', () => {
+    it('only caches successful HTTP 200 responses for static files', () => {
       const swCode = fs.readFileSync(swPath, 'utf8');
       expect(swCode).toContain('networkResponse.status === 200');
     });

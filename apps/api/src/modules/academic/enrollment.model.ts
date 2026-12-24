@@ -5,6 +5,7 @@ import {
   PaymentStatus,
   type IEnrollment,
 } from '@eta/types';
+import { refToJson } from '../../common/serialize.js';
 
 export interface EnrollmentDocument extends Document {
   studentId: mongoose.Types.ObjectId;
@@ -60,7 +61,7 @@ const enrollmentSchema = new Schema<EnrollmentDocument>(
     paymentStatus: {
       type: String,
       enum: Object.values(PaymentStatus),
-      default: PaymentStatus.WAIVED,
+      default: PaymentStatus.PENDING,
       index: true,
     },
     progress: {
@@ -82,9 +83,9 @@ const enrollmentSchema = new Schema<EnrollmentDocument>(
     toJSON: {
       transform(_doc, ret: Record<string, any>) {
         ret._id = ret._id.toString();
-        ret.studentId = ret.studentId.toString();
-        ret.courseId = ret.courseId.toString();
-        ret.batchId = ret.batchId.toString();
+        ret.studentId = refToJson(ret.studentId);
+        ret.courseId = refToJson(ret.courseId);
+        ret.batchId = refToJson(ret.batchId);
         delete ret.__v;
         return ret;
       },

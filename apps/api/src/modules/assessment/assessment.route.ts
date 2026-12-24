@@ -117,6 +117,13 @@ assessmentRouter.post(
 );
 
 assessmentRouter.get(
+  '/assessments/attempts/me',
+  authenticate,
+  requirePermissions(Permission.ATTEMPT_VIEW_SELF),
+  AssessmentController.listMyAttempts
+);
+
+assessmentRouter.get(
   '/assessments/attempts/:attemptId/me',
   authenticate,
   requirePermissions(Permission.ATTEMPT_VIEW_SELF),

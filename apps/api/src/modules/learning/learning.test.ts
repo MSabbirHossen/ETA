@@ -285,6 +285,11 @@ describe('LearningService (Phase 3 Engine)', () => {
       });
       vi.mocked(Lesson.find).mockImplementation(mockFind as any);
 
+      vi.mocked(Enrollment.find).mockReturnValue({
+        select: vi.fn().mockReturnThis(),
+        lean: vi.fn().mockResolvedValue([]),
+      } as any);
+
       const lessons = await LearningService.getLessons(
         { moduleId: mockModuleId },
         { _id: mockStudentId, roles: [UserRole.STUDENT] } as any,
@@ -292,7 +297,12 @@ describe('LearningService (Phase 3 Engine)', () => {
       );
 
       expect(mockFind).toHaveBeenCalledWith(
-        expect.objectContaining({ status: LessonStatus.PUBLISHED }),
+        expect.objectContaining({
+          $or: [
+            expect.objectContaining({ status: LessonStatus.PUBLISHED }),
+            expect.objectContaining({ status: LessonStatus.PUBLISHED }),
+          ],
+        }),
       );
       expect(lessons.length).toBe(1);
     });
@@ -312,8 +322,9 @@ describe('LearningService (Phase 3 Engine)', () => {
         updatedAt: new Date(),
       } as any);
 
-      vi.mocked(Enrollment.findOne).mockReturnValue({
-        lean: vi.fn().mockResolvedValue(null),
+      vi.mocked(Enrollment.find).mockReturnValue({
+        select: vi.fn().mockReturnThis(),
+        lean: vi.fn().mockResolvedValue([]),
       } as any);
 
       await expect(
@@ -440,7 +451,8 @@ describe('LearningService (Phase 3 Engine)', () => {
 
     it('should filter class sessions to only batches student is enrolled in', async () => {
       vi.mocked(Enrollment.find).mockReturnValue({
-        select: vi.fn().mockResolvedValue([
+        select: vi.fn().mockReturnThis(),
+        lean: vi.fn().mockResolvedValue([
           { batchId: new mongoose.Types.ObjectId(mockBatchId) },
         ]),
       } as any);

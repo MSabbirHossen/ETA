@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { toUpdateSchema } from './common';
 import {
   ProgramStatus,
   CourseLevel,
@@ -47,7 +48,7 @@ export const createProgramSchema = z.object({
     .optional(),
 });
 
-export const updateProgramSchema = createProgramSchema.partial();
+export const updateProgramSchema = toUpdateSchema(createProgramSchema);
 
 // ----------------------------------------------------
 // Course Schemas — PRD §14
@@ -81,7 +82,7 @@ export const createCourseSchema = z.object({
   status: z.nativeEnum(CourseStatus).default(CourseStatus.DRAFT),
 });
 
-export const updateCourseSchema = createCourseSchema.partial();
+export const updateCourseSchema = toUpdateSchema(createCourseSchema);
 
 // ----------------------------------------------------
 // Batch Schemas — PRD §15
@@ -106,7 +107,7 @@ export const createBatchSchema = z.object({
   status: z.nativeEnum(BatchStatus).default(BatchStatus.UPCOMING),
 });
 
-export const updateBatchSchema = createBatchSchema.partial();
+export const updateBatchSchema = toUpdateSchema(createBatchSchema);
 
 // ----------------------------------------------------
 // Subject Schemas — PRD §16
@@ -133,7 +134,7 @@ export const createSubjectSchema = z.object({
     .optional(),
 });
 
-export const updateSubjectSchema = createSubjectSchema.partial();
+export const updateSubjectSchema = toUpdateSchema(createSubjectSchema);
 
 // ----------------------------------------------------
 // Module Schemas — PRD §17
@@ -153,7 +154,7 @@ export const createModuleSchema = z.object({
   status: z.nativeEnum(ModuleStatus).default(ModuleStatus.DRAFT),
 });
 
-export const updateModuleSchema = createModuleSchema.partial();
+export const updateModuleSchema = toUpdateSchema(createModuleSchema);
 
 // ----------------------------------------------------
 // Enrollment Schemas — PRD §41
@@ -165,12 +166,12 @@ export const createEnrollmentSchema = z.object({
   batchId: objectIdSchema,
   status: z.nativeEnum(EnrollmentStatus).default(EnrollmentStatus.ACTIVE),
   source: z.nativeEnum(EnrollmentSource).default(EnrollmentSource.ADMIN),
-  paymentStatus: z.nativeEnum(PaymentStatus).default(PaymentStatus.WAIVED),
+  paymentStatus: z.nativeEnum(PaymentStatus).default(PaymentStatus.PENDING),
 });
 
 export const updateEnrollmentStatusSchema = z.object({
   status: z.nativeEnum(EnrollmentStatus, {
-    errorMap: () => ({ message: 'Invalid enrollment status' }),
+    error: 'Invalid enrollment status',
   }),
 });
 

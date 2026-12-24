@@ -1,104 +1,38 @@
 import { test, expect } from '@playwright/test';
-import { testUsers, loginAs } from './helpers/auth';
+import { batch, course, loginAs, mockApi, testUsers } from './helpers/auth';
 
-test.describe('Guardian Authenticated Journey & Link Revocation — PRD §104', () => {
-  const verifiedStudentA = {
-    linkId: 'guardian-link-verified-1',
-    relationship: 'Father',
-    isPrimary: true,
-    emergencyContact: true,
-    permissions: ['VIEW_ATTENDANCE', 'VIEW_GRADES', 'PAY_INVOICES'],
-    student: {
-      _id: 'user-student-a',
-      name: 'Tariq Al-Mansoor',
-      email: 'tariq.a@eta.academy',
-      phone: '+971-50-1234567',
-    },
-    enrollments: [
-      {
-        _id: 'enr-course-a',
-        courseId: {
-          _id: 'course-a-id',
-          title: 'CS301: Advanced Systems Engineering',
-          code: 'CS301',
-          level: 'ADVANCED',
-        },
-        batchId: {
-          _id: 'batch-a-id',
-          name: 'Fall 2026 Batch Alpha',
-          code: 'F26-A',
-        },
-        status: 'active',
-        enrollmentDate: '2026-01-15T00:00:00.000Z',
-      },
+const child = {
+  linkId: 'link-a',
+  relationship: 'FATHER',
+  student: { _id: 'user-student-a', name: 'Tariq Al-Mansoor' },
+  enrollments: [{ _id: 'enrolment-a', courseId: course, batchId: batch, status: 'active' }],
+};
+
+test('a guardian sees the courses of a linked student', async ({ page }) => {
+  await mockApi(page, { '/guardians/my-students': [child] });
+  await loginAs(page, testUsers.guardianA);
+  await page.goto('/guardian/dashboard');
+  await expect(page.getByText('Tariq Al-Mansoor').first()).toBeVisible();
+});
+
+test("a guardian sees the student's fees", async ({ page }) => {
+  const requests = await mockApi(page, {
+    '/guardians/my-students': [child],
+    '/finance/invoices/student/user-student-a': [
+      { _id: 'invoice-a', invoiceNumber: 'INV-1', status: 'unpaid', currency: 'BDT', totalMinor: 500000, balanceMinor: 500000, lineItems: [{ name: 'Tuition' }], dueDate: '2026-12-31T00:00:00.000Z', issuedAt: '2026-12-01T00:00:00.000Z' },
     ],
-  };
-
-  test('Verified Guardian A accesses dashboard and views Student A permitted records', async ({ page }) => {
-    // Intercept verified student data
-    await page.route('**/api/v1/guardians/my-students', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          success: true,
-          data: [verifiedStudentA],
-        }),
-      });
-    });
-
-    await loginAs(page, testUsers.guardianA);
-    await page.goto('/guardian/dashboard');
-
-    // Verify guardian portal header and student details rendered
-    await expect(page.locator('h1')).toContainText(/Guardian Portal|Guardian/i);
-    await expect(page.locator('text=Tariq Al-Mansoor').first()).toBeVisible();
-    await expect(page.locator('text=CS301').first()).toBeVisible();
-    await expect(page.locator('text=Father').first()).toBeVisible();
+    '/finance/payments/student/user-student-a': [],
   });
+  await loginAs(page, testUsers.guardianA);
+  await page.goto('/guardian/finance');
+  await expect(page.getByText(/5,000/).first()).toBeVisible();
+  expect(requests.some((request) => request.path === '/finance/invoices')).toBe(false);
+});
 
-  test('Revoked or Pending Guardian Link denies access and clears student records', async ({ page }) => {
-    // Intercept revoked/empty link state
-    await page.route('**/api/v1/guardians/my-students', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          success: true,
-          data: [], // No active verified students linked
-        }),
-      });
-    });
-
-    await loginAs(page, testUsers.guardianA);
-    await page.goto('/guardian/dashboard');
-
-    // Student A personal data must NOT be rendered
-    await expect(page.locator('text=Tariq Al-Mansoor')).not.toBeVisible();
-
-    // Direct student gradebook / records access rejected with 403
-    await page.route('**/api/v1/guardians/students/user-student-a/grades', async (route) => {
-      await route.fulfill({
-        status: 403,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          success: false,
-          error: {
-            code: 'FORBIDDEN',
-            message: 'Guardian authorization link is revoked or pending verification.',
-          },
-        }),
-      });
-    });
-
-    const response = await page.evaluate(async () => {
-      const res = await fetch('/api/v1/guardians/students/user-student-a/grades', {
-        headers: { 'Content-Type': 'application/json' },
-      });
-      return { status: res.status, body: await res.json() };
-    });
-
-    expect(response.status).toBe(403);
-    expect(response.body.error.code).toBe('FORBIDDEN');
-  });
+test('a guardian without a verified link sees no student', async ({ page }) => {
+  await mockApi(page, { '/guardians/my-students': [] });
+  await loginAs(page, testUsers.guardianA);
+  await page.goto('/guardian/dashboard');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Your children');
+  await expect(page.getByText('Tariq Al-Mansoor')).toHaveCount(0);
 });

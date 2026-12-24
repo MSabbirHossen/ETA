@@ -1,5 +1,6 @@
 import mongoose, { Schema, type Document, type Model } from 'mongoose';
 import { MaterialType, MaterialVisibility, MaterialStatus, type ILearningMaterial } from '@eta/types';
+import { refToJson } from '../../common/serialize.js';
 
 export interface MaterialDocument extends Document {
   lessonId?: mongoose.Types.ObjectId | null;
@@ -98,10 +99,10 @@ const materialSchema = new Schema<MaterialDocument>(
     toJSON: {
       transform(_doc, ret: Record<string, any>) {
         ret._id = ret._id.toString();
-        if (ret.lessonId) ret.lessonId = ret.lessonId.toString();
-        if (ret.courseId) ret.courseId = ret.courseId.toString();
-        if (ret.moduleId) ret.moduleId = ret.moduleId.toString();
-        ret.uploadedBy = ret.uploadedBy.toString();
+        ret.lessonId = refToJson(ret.lessonId);
+        ret.courseId = refToJson(ret.courseId);
+        ret.moduleId = refToJson(ret.moduleId);
+        ret.uploadedBy = refToJson(ret.uploadedBy);
         delete ret.__v;
         return ret;
       },

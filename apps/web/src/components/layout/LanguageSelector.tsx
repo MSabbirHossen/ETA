@@ -13,7 +13,7 @@ export const LanguageSelector: React.FC<LanguageSelectorProps> = ({
   variant = 'header',
   className = '',
 }) => {
-  const { locale, setLocale, isRTL } = useI18n();
+  const { locale, setLocale } = useI18n();
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
@@ -26,11 +26,16 @@ export const LanguageSelector: React.FC<LanguageSelectorProps> = ({
         setIsOpen(false);
       }
     };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsOpen(false);
+    };
     if (isOpen) {
       document.addEventListener('mousedown', handleClickOutside);
+      document.addEventListener('keydown', handleEscape);
     }
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEscape);
     };
   }, [isOpen]);
 
@@ -49,26 +54,18 @@ export const LanguageSelector: React.FC<LanguageSelectorProps> = ({
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         aria-label={`Select language. Current language: ${currentMeta.nativeName}`}
-        className={`flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#081324] px-2.5 py-1.5 text-xs font-medium text-slate-300 transition-all hover:border-[#16C4FF]/40 hover:bg-[#0A1B33] hover:text-white ${
-          variant === 'compact' ? 'px-2 py-1' : ''
-        }`}
+        className="flex h-10 items-center gap-1.5 rounded-lg px-2.5 text-sm text-ink-2 hover:bg-raised hover:text-ink"
       >
-        <Globe className="h-3.5 w-3.5 text-[#16C4FF]" />
-        <span className="font-sans text-xs">{currentMeta.nativeName}</span>
-        <ChevronDown
-          className={`h-3 w-3 text-slate-400 transition-transform duration-150 ${
-            isOpen ? 'rotate-180' : ''
-          }`}
-        />
+        <Globe className="h-5 w-5" aria-hidden="true" />
+        <span className={variant === 'header' ? 'max-xl:hidden' : ''}>{currentMeta.nativeName}</span>
+        <ChevronDown className={`h-4 w-4 transition-transform ${isOpen ? 'rotate-180' : ''} ${variant === 'header' ? 'max-xl:hidden' : ''}`} aria-hidden="true" />
       </button>
 
       {isOpen && (
         <div
           role="listbox"
           aria-label="Available Languages"
-          className={`absolute z-50 mt-1.5 w-44 rounded-2xl p-1.5 shadow-[0_20px_50px_rgba(0,0,0,0.98)] border border-[#16C4FF]/35 bg-[#060F1E] ring-1 ring-white/10 animate-in fade-in zoom-in-95 duration-100 ${
-            isRTL ? 'left-0' : 'right-0'
-          }`}
+          className="absolute end-0 z-50 mt-2 w-44 rounded-xl border border-line bg-surface p-2 shadow-xl"
         >
           {SUPPORTED_LOCALES.map((loc) => {
             const meta = LOCALE_METADATA[loc];
@@ -79,17 +76,12 @@ export const LanguageSelector: React.FC<LanguageSelectorProps> = ({
                 role="option"
                 aria-selected={isSelected}
                 onClick={() => handleSelect(loc)}
-                className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-semibold transition-all ${
-                  isSelected
-                    ? 'bg-gradient-to-r from-[#073C84] to-[#0B7CEB] text-white shadow-sm ring-1 ring-[#16C4FF]/40'
-                    : 'text-slate-200 hover:bg-white/10 hover:text-white'
-                }`}
+                className={`flex min-h-10 w-full items-center justify-between rounded-lg px-3 text-sm ${isSelected ? 'font-semibold text-accent' : 'text-ink'} hover:bg-raised`}
               >
                 <div className="flex items-center gap-2">
-                  <span className="text-base leading-none">{meta.flag}</span>
                   <span className="font-sans">{meta.nativeName}</span>
                 </div>
-                {isSelected && <Check className="h-3.5 w-3.5 text-[#16C4FF]" />}
+                {isSelected && <Check className="h-3.5 w-3.5 text-accent" />}
               </button>
             );
           })}

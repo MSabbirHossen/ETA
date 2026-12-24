@@ -77,6 +77,8 @@ vi.mock('./attempt.model.js', async () => {
   }));
   MockAttempt.findById = vi.fn();
   MockAttempt.find = vi.fn();
+  MockAttempt.updateOne = vi.fn().mockResolvedValue({ matchedCount: 1 });
+  MockAttempt.exists = vi.fn().mockResolvedValue(null);
 
   return {
     ...actual,
@@ -479,7 +481,10 @@ describe('Phase 4B: Assessment & Question Bank Engine', () => {
       });
 
       expect(result.savedCount).toBe(1);
-      expect(mockSave).toHaveBeenCalled();
+      expect(AssessmentAttemptModel.updateOne).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'IN_PROGRESS' }),
+        expect.anything(),
+      );
     });
 
     it('rejects answer save and auto-submits when attempt expires', async () => {
@@ -501,6 +506,7 @@ describe('Phase 4B: Assessment & Question Bank Engine', () => {
       vi.mocked(AssessmentModel.findById).mockResolvedValueOnce({
         _id: new Types.ObjectId(assessmentId),
         passMark: 50,
+        questions: [{ questionId: new Types.ObjectId(questionId), marks: 10 }],
       } as any);
       vi.mocked(QuestionModel.find).mockResolvedValueOnce([]);
 
@@ -561,6 +567,7 @@ describe('Phase 4B: Assessment & Question Bank Engine', () => {
       vi.mocked(AssessmentModel.findById).mockResolvedValueOnce({
         _id: new Types.ObjectId(assessmentId),
         passMark: 50,
+        questions: [{ questionId: new Types.ObjectId(questionId), marks: 10 }],
       } as any);
 
       vi.mocked(QuestionModel.find).mockResolvedValueOnce([
@@ -611,6 +618,7 @@ describe('Phase 4B: Assessment & Question Bank Engine', () => {
       vi.mocked(AssessmentModel.findById).mockResolvedValueOnce({
         _id: new Types.ObjectId(assessmentId),
         passMark: 50,
+        questions: [{ questionId: new Types.ObjectId(questionId), marks: 10 }],
       } as any);
 
       vi.mocked(QuestionModel.find).mockResolvedValueOnce([
@@ -657,6 +665,7 @@ describe('Phase 4B: Assessment & Question Bank Engine', () => {
         courseId: new Types.ObjectId(courseId),
         batchId: new Types.ObjectId(batchId),
         passMark: 50,
+        questions: [{ questionId: new Types.ObjectId(questionId), marks: 10 }],
       } as any);
       vi.mocked(CourseModel.findById).mockResolvedValue({
         _id: new Types.ObjectId(courseId),

@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import {
+import { AssignmentStatus, SubmissionStatus,
   EnrollmentStatus,
   AttendanceStatus,
   type ITeacherAnalytics,
@@ -44,13 +44,12 @@ export class TeacherAnalyticsService {
       throw new ForbiddenError('Unauthorized: You are not assigned to this batch.');
     }
 
-    const targetCourseIds = filters?.courseId
-      ? [new mongoose.Types.ObjectId(filters.courseId)]
-      : assignedCourses.map((c) => c._id);
-
-    const targetBatchIds = filters?.batchId
-      ? [new mongoose.Types.ObjectId(filters.batchId)]
-      : assignedBatches.map((b) => b._id);
+    const targetBatches = assignedBatches.filter(
+      (batch) =>
+        (!filters?.courseId || batch.courseId?.toString() === filters.courseId) &&
+        (!filters?.batchId || batch._id.toString() === filters.batchId)
+    );
+    const targetBatchIds = targetBatches.map((batch) => batch._id);
 
     // 2. Enrolled Students in Scope
     const enrollments = await Enrollment.find({
@@ -96,19 +95,18 @@ export class TeacherAnalyticsService {
     const classAttendanceRate =
       totalAttendanceCount > 0
         ? Math.round(((presentCount + lateCount) / totalAttendanceCount) * 100)
-        : 100;
+        : null;
 
     // 4. Assignment Completion Rate
     const assignmentQuery: Record<string, any> = {
       batchId: { $in: targetBatchIds },
-      status: 'PUBLISHED',
+      status: { $in: [AssignmentStatus.PUBLISHED, AssignmentStatus.CLOSED] },
     };
     const publishedAssignments = await Assignment.find(assignmentQuery).select('_id title batchId dueDate').lean();
     const assignmentIds = publishedAssignments.map((a) => a._id);
 
     const submissions = await AssignmentSubmission.find({
       assignmentId: { $in: assignmentIds },
-      status: { $in: ['SUBMITTED', 'RESUBMITTED', 'GRADED'] },
     }).lean();
 
     // Denominator = total published assignments * students enrolled per batch
@@ -123,7 +121,7 @@ export class TeacherAnalyticsService {
     const assignmentCompletionRate =
       totalEligiblePairs > 0
         ? Math.min(100, Math.round((submissions.length / totalEligiblePairs) * 100))
-        : 100;
+        : null;
 
     // 5. Average Quiz Result
     const assessmentQuery: Record<string, any> = {
@@ -134,7 +132,7 @@ export class TeacherAnalyticsService {
 
     const gradedAttempts = await AssessmentAttemptModel.find({
       assessmentId: { $in: assessmentIds },
-      status: 'GRADED',
+      gradingStatus: { $in: ['AUTO_GRADED', 'MANUALLY_GRADED'] },
     }).lean();
 
     let quizScoreSum = 0;
@@ -147,7 +145,7 @@ export class TeacherAnalyticsService {
     // 6. Ungraded Work
     const pendingSubmissions = await AssignmentSubmission.find({
       assignmentId: { $in: assignmentIds },
-      status: { $in: ['submitted', 'under_review', 'resubmission_requested'] },
+      status: { $in: [SubmissionStatus.SUBMITTED, SubmissionStatus.LATE, SubmissionStatus.UNDER_REVIEW] },
     })
       .populate('studentId', 'name')
       .populate('assignmentId', 'title courseId batchId')
@@ -156,7 +154,7 @@ export class TeacherAnalyticsService {
     const pendingAttempts = await AssessmentAttemptModel.find({
       assessmentId: { $in: assessmentIds },
       gradingStatus: 'PENDING',
-      status: { $in: ['SUBMITTED', 'AUTO_SUBMITTED'] },
+      status: { $in: ['SUBMITTED', 'AUTO_SUBMITTED', 'UNDER_REVIEW'] },
     })
       .populate('studentId', 'name')
       .populate('assessmentId', 'title')
@@ -239,9 +237,9 @@ export class TeacherAnalyticsService {
       // A. Attendance Check
       const attData = studentAttendanceMap[sId];
       const studentAttendanceRate =
-        attData && attData.total > 0 ? Math.round((attData.present / attData.total) * 100) : 100;
-      if (attData && attData.total >= 2 && studentAttendanceRate < 75) {
-        reasons.push(`Attendance rate is ${studentAttendanceRate}% (below 75% requirement)`);
+        attData && attData.total > 0 ? Math.round((attData.present / attData.total) * 100) : null;
+      if (attData && attData.total >= 2 && studentAttendanceRate !== null && studentAttendanceRate < 75) {
+        reasons.push(`Attendance is ${studentAttendanceRate}%, below 75%`);
       }
 
       // B. Assessment Check
@@ -249,7 +247,7 @@ export class TeacherAnalyticsService {
       const studentAvgScore =
         scoreData && scoreData.count > 0 ? Math.round((scoreData.scoreSum / scoreData.count) * 100) / 100 : null;
       if (studentAvgScore !== null && studentAvgScore < 60) {
-        reasons.push(`Average assessment score is ${studentAvgScore}% (below 60% passing mark)`);
+        reasons.push(`Quiz average is ${studentAvgScore}%, below 60%`);
       }
 
       // C. Missing Assignments
@@ -266,7 +264,7 @@ export class TeacherAnalyticsService {
         }
       }
       if (missingCount >= 2) {
-        reasons.push(`${missingCount} overdue assignments have not been submitted`);
+        reasons.push(`${missingCount} overdue assignments not handed in`);
       }
 
       if (reasons.length > 0) {
@@ -288,8 +286,7 @@ export class TeacherAnalyticsService {
 
     // 8. Batch Breakdown
     const batchBreakdown: ITeacherBatchBreakdown[] = [];
-    for (const b of assignedBatches) {
-      if (filters?.batchId && b._id.toString() !== filters.batchId) continue;
+    for (const b of targetBatches) {
       const bEnrollments = enrollments.filter(
         (e: any) => (e.batchId?._id || e.batchId)?.toString() === b._id.toString()
       );
@@ -298,16 +295,22 @@ export class TeacherAnalyticsService {
       for (const r of bRecords) {
         if (r.status === AttendanceStatus.PRESENT || r.status === AttendanceStatus.LATE) bPresent++;
       }
-      const bAttRate = bRecords.length > 0 ? Math.round((bPresent / bRecords.length) * 100) : 100;
+      const bAttRate = bRecords.length > 0 ? Math.round((bPresent / bRecords.length) * 100) : null;
 
       const course = assignedCourses.find((c) => c._id.toString() === (b as any).courseId?.toString());
+      const bAssignmentIds = new Set(
+        publishedAssignments.filter((a) => a.batchId?.toString() === b._id.toString()).map((a) => a._id.toString())
+      );
+      const bExpected = bAssignmentIds.size * bEnrollments.length;
+      const bSubmitted = submissions.filter((s) => bAssignmentIds.has(s.assignmentId.toString())).length;
       batchBreakdown.push({
         batchId: b._id.toString(),
         batchName: b.batchName,
         courseTitle: course?.title || 'Course',
         studentCount: bEnrollments.length,
         attendanceRate: bAttRate,
-        assignmentCompletionRate,
+        assignmentCompletionRate:
+          bExpected > 0 ? Math.min(100, Math.round((bSubmitted / bExpected) * 100)) : null,
       });
     }
 

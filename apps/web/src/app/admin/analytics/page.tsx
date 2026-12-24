@@ -1,444 +1,173 @@
 "use client";
 
-import React from 'react';
-import { ProtectedRoute } from '../../../components/auth/ProtectedRoute';
-import { Header } from '../../../components/layout/Header';
-import { Footer } from '../../../components/layout/Footer';
+import { useEffect, useState } from 'react';
+import { ReportFormat, ReportType, UserRole, type IAdminAnalytics, type IReportResult } from '@eta/types';
 import { ETALoader } from '../../../components/brand/ETALoader';
+import { Page } from '../../../components/layout/Page';
+import { DownloadButton } from '../../../components/ui/DownloadButton';
+import { EmptyState } from '../../../components/ui/EmptyState';
+import { Figures } from '../../../components/ui/Figures';
+import { Notice } from '../../../components/ui/Notice';
+import { PageHeading } from '../../../components/ui/PageHeading';
 import { useAuth } from '../../../context/AuthContext';
-import {
-  TrendingUp,
-  Users,
-  CheckCircle2,
-  DollarSign,
-  Award,
-  BookOpen,
-  AlertCircle,
-  FileText,
-  Download,
-  GraduationCap,
-} from 'lucide-react';
 import { apiClient } from '../../../lib/api-client';
-import { auth } from '../../../lib/firebase';
-import {
-  UserRole,
-  ReportType,
-  ReportFormat,
-  type IAdminAnalytics,
-  type IReportResult,
-} from '@eta/types';
+import { formatMoney } from '../../../lib/money';
 
-export default function AdminAnalyticsPage() {
-  useAuth();
-  const [analytics, setAnalytics] = React.useState<IAdminAnalytics | null>(null);
-  const [loading, setLoading] = React.useState(true);
-  const [error, setError] = React.useState<string | null>(null);
+const REPORTS: Array<{ value: ReportType; label: string }> = [
+  { value: ReportType.ENROLLMENT, label: 'Enrolments' },
+  { value: ReportType.ATTENDANCE, label: 'Attendance' },
+  { value: ReportType.GRADES, label: 'Final grades' },
+  { value: ReportType.ASSESSMENT_PERFORMANCE, label: 'Quiz results' },
+  { value: ReportType.ASSIGNMENT_COMPLETION, label: 'Assignments' },
+  { value: ReportType.TEACHER_WORKLOAD, label: 'Teacher workload' },
+  { value: ReportType.CERTIFICATES, label: 'Certificates' },
+  { value: ReportType.FINANCE, label: 'Payments' },
+  { value: ReportType.ADMISSIONS, label: 'Applications' },
+];
+const PREVIEW_ROWS = 50;
+const percent = (value: number | null) => (value === null ? null : `${Math.round(value)}%`);
 
-  // Reports state
-  const [selectedReportType, setSelectedReportType] = React.useState<ReportType>(
-    ReportType.ATTENDANCE
-  );
-  const [reportFrom, setReportFrom] = React.useState<string>('');
-  const [reportTo, setReportTo] = React.useState<string>('');
-  const [reportPreview, setReportPreview] = React.useState<IReportResult | null>(null);
-  const [loadingReport, setLoadingReport] = React.useState(false);
-  const [exportingFormat, setExportingFormat] = React.useState<string | null>(null);
-
-  React.useEffect(() => {
-    async function loadAnalytics() {
-      try {
-        setLoading(true);
-        setError(null);
-        const data = await apiClient.get<IAdminAnalytics>('/analytics/admin');
-        setAnalytics(data);
-      } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : 'Failed to load executive administration analytics.');
-      } finally {
-        setLoading(false);
-      }
-    }
-    loadAnalytics();
+function Overview() {
+  const [data, setData] = useState<IAdminAnalytics | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    apiClient
+      .get<IAdminAnalytics>('/analytics/admin')
+      .then((result) => active && setData(result))
+      .catch((err: Error) => active && setError(err.message));
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const handleFetchReportPreview = async () => {
-    try {
-      setLoadingReport(true);
-      const queryParams = new URLSearchParams({
-        reportType: selectedReportType,
-        ...(reportFrom ? { from: reportFrom } : {}),
-        ...(reportTo ? { to: reportTo } : {}),
-      });
-      const data = await apiClient.get<IReportResult>(`/reports?${queryParams.toString()}`);
-      setReportPreview(data);
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Failed to fetch report preview');
-    } finally {
-      setLoadingReport(false);
-    }
-  };
+  if (error) return <Notice type="error">{error}</Notice>;
+  if (!data) return <div className="flex justify-center py-12"><ETALoader size="md" label="Loading" /></div>;
+  const { summary } = data;
+  return (
+    <>
+      <Figures
+        items={[
+          { name: 'Active students', value: summary.activeStudents, note: `${summary.totalStudents} in total` },
+          { name: 'Current enrolments', value: summary.activeEnrollments, note: `${summary.totalEnrollments} in total` },
+          { name: 'Attendance', value: percent(summary.overallAttendanceRate) },
+          { name: 'Quiz pass rate', value: percent(summary.assessmentPassRate) },
+          { name: 'Applications', value: summary.totalApplications, note: `${summary.enrolledApplications} enrolled` },
+          { name: 'Certificates issued', value: summary.certificatesIssued },
+          { name: 'Payments received', value: formatMoney(summary.grossRevenueMinor, summary.currency) },
+          { name: 'After refunds', value: formatMoney(summary.netRevenueMinor, summary.currency) },
+        ]}
+      />
+      {data.teacherActivity.length > 0 && (
+        <section aria-labelledby="teachers-heading">
+          <h2 id="teachers-heading" className="text-lg font-semibold">Teachers</h2>
+          <div className="mt-3 overflow-x-auto rounded-xl border border-line bg-surface">
+            <table className="w-full min-w-[40rem] text-sm">
+              <thead className="bg-raised">
+                <tr>{['Teacher', 'Classes', 'Attendance closed', 'Assignments', 'Work graded'].map((name) => <th key={name} scope="col" className="px-4 py-2.5 text-start font-semibold">{name}</th>)}</tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {data.teacherActivity.map((teacher) => (
+                  <tr key={teacher.teacherId}>
+                    <th scope="row" className="px-4 py-3 text-start font-medium"><bdi>{teacher.teacherName}</bdi></th>
+                    {[teacher.classesTaught, teacher.attendanceFinalized, teacher.assignmentsCreated, teacher.submissionsGraded].map((value, index) => (
+                      <td key={index} className="px-4 py-3 tabular-nums">{value}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+    </>
+  );
+}
 
-  const handleExport = async (format: ReportFormat) => {
-    try {
-      setExportingFormat(format);
-      const queryParams = new URLSearchParams({
-        reportType: selectedReportType,
-        format,
-        ...(reportFrom ? { from: reportFrom } : {}),
-        ...(reportTo ? { to: reportTo } : {}),
-      });
+function ReportBuilder() {
+  const [type, setType] = useState(ReportType.ENROLLMENT);
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [result, setResult] = useState<{ query: string; data?: IReportResult; error?: string } | null>(null);
+  const query = new URLSearchParams({ reportType: type, ...(from && { from }), ...(to && { to }) }).toString();
 
-      const endpoint = `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api/v1'}/reports/export?${queryParams.toString()}`;
+  useEffect(() => {
+    let active = true;
+    apiClient
+      .get<IReportResult>(`/reports?${query}`)
+      .then((data) => active && setResult({ query, data }))
+      .catch((err: Error) => active && setResult({ query, error: err.message }));
+    return () => {
+      active = false;
+    };
+  }, [query]);
 
-      // Fetch with auth credentials
-      const token = await auth?.currentUser?.getIdToken();
-      const res = await fetch(endpoint, {
-        headers: {
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-      });
-
-      if (!res.ok) throw new Error(`Export failed with HTTP ${res.status}`);
-
-      const blob = await res.blob();
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `ETA-${selectedReportType}-${new Date().toISOString().split('T')[0]}.${format === ReportFormat.PDF ? 'pdf' : 'csv'}`;
-      document.body.appendChild(a);
-      a.click();
-      window.URL.revokeObjectURL(url);
-      document.body.removeChild(a);
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Download export failed');
-    } finally {
-      setExportingFormat(null);
-    }
-  };
+  const current = result?.query === query ? result : null;
+  const field = 'mt-1 block rounded-lg border border-line-strong bg-field px-3 py-2 text-sm font-normal max-sm:w-full';
+  const file = (format: ReportFormat) => `eta-${type.toLowerCase().replace(/_/g, '-')}.${format.toLowerCase()}`;
+  const button = 'inline-flex items-center gap-2 rounded-lg border border-line-strong px-3.5 py-2 text-sm font-semibold hover:bg-raised disabled:opacity-50';
 
   return (
-    <ProtectedRoute allowedRoles={[UserRole.ADMIN, UserRole.SUPER_ADMIN]}>
-      <div className="min-h-screen flex flex-col bg-[#060E1A] text-slate-100">
-        <Header />
-
-        <main className="flex-1 mx-auto max-w-7xl w-full px-4 sm:px-6 lg:px-8 py-10 space-y-10">
-          {/* Header */}
-          <div className="border-b border-white/10 pb-6">
-            <h1 className="text-2xl sm:text-3xl font-bold text-white mt-1">
-              Academy Overview & Reporting Hub
-            </h1>
-          </div>
-
-          {/* Loading / Error States */}
-          {loading && (
-            <div className="py-20 flex justify-center items-center">
-              <ETALoader size="lg" label="Loading Executive Analytics & Projections..." />
-            </div>
-          )}
-
-          {exportingFormat && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
-              <ETALoader size="md" label={`Generating ${exportingFormat} Report...`} />
-            </div>
-          )}
-
-          {error && (
-            <div className="p-4 rounded-xl bg-red-900/30 border border-red-800 text-red-200 text-sm flex items-center gap-3">
-              <AlertCircle className="h-5 w-5 text-red-400 shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
-
-          {!loading && !error && analytics && (
-            <div className="space-y-10">
-              {/* Top Row: Executive KPIs */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-                {/* 1. Student Population & Growth */}
-                <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-5">
-                  <div className="flex items-center justify-between text-slate-400">
-                    <span className="text-xs font-semibold uppercase tracking-wider">Active Learners</span>
-                    <Users className="h-4 w-4 text-emerald-400" />
-                  </div>
-                  <div className="mt-3 flex items-baseline gap-2">
-                    <span className="text-3xl font-extrabold text-white">
-                      {analytics.summary.activeStudents}
-                    </span>
-                    <span className="text-xs text-slate-400">/ {analytics.summary.totalStudents} total</span>
-                  </div>
-                  <span className="text-[11px] text-emerald-400/90 mt-2 block">
-                    +{analytics.summary.studentGrowth} new student registrations
-                  </span>
-                </div>
-
-                {/* 2. Course Enrollments & Completion */}
-                <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-5">
-                  <div className="flex items-center justify-between text-slate-400">
-                    <span className="text-xs font-semibold uppercase tracking-wider">Course Enrollments</span>
-                    <BookOpen className="h-4 w-4 text-cyan-400" />
-                  </div>
-                  <div className="mt-3 flex items-baseline gap-2">
-                    <span className="text-3xl font-extrabold text-white">
-                      {analytics.summary.activeEnrollments}
-                    </span>
-                    <span className="text-xs text-slate-400">active</span>
-                  </div>
-                  <span className="text-[11px] text-cyan-300/90 mt-2 block">
-                    {analytics.summary.courseCompletionRate}% historical completion rate
-                  </span>
-                </div>
-
-                {/* 3. Overall Attendance Rate */}
-                <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-5">
-                  <div className="flex items-center justify-between text-slate-400">
-                    <span className="text-xs font-semibold uppercase tracking-wider">Attendance Rate</span>
-                    <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                  </div>
-                  <div className="mt-3 flex items-baseline gap-2">
-                    <span className="text-3xl font-extrabold text-white">
-                      {analytics.summary.overallAttendanceRate}%
-                    </span>
-                  </div>
-                  <span className="text-[11px] text-slate-400 mt-2 block">
-                    Canonical institution-wide attendance
-                  </span>
-                </div>
-
-                {/* 4. Net Revenue */}
-                <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-5">
-                  <div className="flex items-center justify-between text-slate-400">
-                    <span className="text-xs font-semibold uppercase tracking-wider">Net Revenue</span>
-                    <DollarSign className="h-4 w-4 text-emerald-400" />
-                  </div>
-                  <div className="mt-3 flex items-baseline gap-2">
-                    <span className="text-3xl font-extrabold text-white">
-                      {(analytics.summary.netRevenueMinor / 100).toLocaleString('en-US', {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      })}{' '}
-                      <span className="text-sm font-normal text-slate-400">{analytics.summary.currency}</span>
-                    </span>
-                  </div>
-                  <span className="text-[11px] text-slate-400 mt-2 block">
-                    Gross: {(analytics.summary.grossRevenueMinor / 100).toFixed(2)} | Refunds: -{(analytics.summary.refundAmountMinor / 100).toFixed(2)}
-                  </span>
-                </div>
-              </div>
-
-              {/* Second Row: Admissions, Certificates, Exams */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
-                <div className="bg-slate-900/40 border border-slate-800 rounded-xl p-5">
-                  <div className="flex items-center gap-3">
-                    <GraduationCap className="h-6 w-6 text-indigo-400" />
-                    <div>
-                      <span className="text-xs font-bold text-slate-400 uppercase">Admissions Conversion</span>
-                      <div className="text-2xl font-bold text-white mt-0.5">
-                        {analytics.summary.applicationConversionRate}%
-                      </div>
-                    </div>
-                  </div>
-                  <span className="text-[11px] text-slate-400 mt-2 block">
-                    {analytics.summary.enrolledApplications} enrolled of {analytics.summary.totalApplications} applied
-                  </span>
-                </div>
-
-                <div className="bg-slate-900/40 border border-slate-800 rounded-xl p-5">
-                  <div className="flex items-center gap-3">
-                    <Award className="h-6 w-6 text-amber-400" />
-                    <div>
-                      <span className="text-xs font-bold text-slate-400 uppercase">Certificates Issued</span>
-                      <div className="text-2xl font-bold text-white mt-0.5">
-                        {analytics.summary.certificatesIssued}
-                      </div>
-                    </div>
-                  </div>
-                  <span className="text-[11px] text-slate-400 mt-2 block">
-                    Authoritative active digital credentials issued
-                  </span>
-                </div>
-
-                <div className="bg-slate-900/40 border border-slate-800 rounded-xl p-5">
-                  <div className="flex items-center gap-3">
-                    <FileText className="h-6 w-6 text-cyan-400" />
-                    <div>
-                      <span className="text-xs font-bold text-slate-400 uppercase">Exams Pass Rate</span>
-                      <div className="text-2xl font-bold text-white mt-0.5">
-                        {analytics.summary.assessmentPassRate !== null ? `${analytics.summary.assessmentPassRate}%` : 'N/A'}
-                      </div>
-                    </div>
-                  </div>
-                  <span className="text-[11px] text-slate-400 mt-2 block">
-                    Average score: {analytics.summary.averageAssessmentScore !== null ? `${analytics.summary.averageAssessmentScore}%` : 'N/A'}
-                  </span>
-                </div>
-              </div>
-
-              {/* Teacher Activity Table */}
-              <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-6">
-                <div className="flex items-center justify-between mb-4">
-                  <div>
-                    <h2 className="text-base font-bold text-white">Teacher Instructional Operations</h2>
-                  </div>
-                </div>
-
-                {analytics.teacherActivity.length === 0 ? (
-                  <div className="p-8 text-center text-xs text-slate-500">
-                    No active teacher operations recorded yet.
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs text-slate-300">
-                      <thead className="bg-slate-800/50 text-slate-400 uppercase tracking-wider font-semibold border-b border-slate-700/60">
-                        <tr>
-                          <th className="px-4 py-3">Instructor</th>
-                          <th className="px-4 py-3">Classes Finalized</th>
-                          <th className="px-4 py-3">Assignments Authored</th>
-                          <th className="px-4 py-3">Submissions Graded</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-800">
-                        {analytics.teacherActivity.map((t) => (
-                          <tr key={t.teacherId} className="hover:bg-slate-800/30 transition">
-                            <td className="px-4 py-3">
-                              <span className="font-semibold text-white block">{t.teacherName}</span>
-                              <span className="text-[11px] text-slate-500">{t.teacherEmail}</span>
-                            </td>
-                            <td className="px-4 py-3 text-slate-300 font-bold">{t.attendanceFinalized}</td>
-                            <td className="px-4 py-3 text-slate-300 font-bold">{t.assignmentsCreated}</td>
-                            <td className="px-4 py-3 text-emerald-400 font-bold">{t.submissionsGraded}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-
-              {/* Reports & Exports Console (PRD §55) */}
-              <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-6 space-y-6">
-                <div>
-                  <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                    <Download className="h-5 w-5 text-emerald-400" />
-                    <span>Academic Reports & Data Export Console</span>
-                  </h2>
-                </div>
-
-                {/* Filters Bar */}
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 p-4 rounded-xl bg-slate-950/60 border border-slate-800">
-                  <div>
-                    <label className="text-[11px] font-semibold uppercase text-slate-400 block mb-1">
-                      Report Domain
-                    </label>
-                    <select
-                      value={selectedReportType}
-                      onChange={(e) => setSelectedReportType(e.target.value as ReportType)}
-                      className="w-full bg-slate-900 border border-slate-700 text-xs text-slate-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                    >
-                      <option value={ReportType.ATTENDANCE}>Attendance Report</option>
-                      <option value={ReportType.ENROLLMENT}>Enrollment Registry</option>
-                      <option value={ReportType.GRADES}>Gradebook & Results</option>
-                      <option value={ReportType.ASSESSMENT_PERFORMANCE}>Assessment Performance</option>
-                      <option value={ReportType.ASSIGNMENT_COMPLETION}>Assignment Completion</option>
-                      <option value={ReportType.TEACHER_WORKLOAD}>Teacher Instructional Workload</option>
-                      <option value={ReportType.CERTIFICATES}>Issued Certificates Registry</option>
-                      <option value={ReportType.FINANCE}>Financial Payments & Collections</option>
-                      <option value={ReportType.ADMISSIONS}>Admissions Pipeline & Conversion</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] font-semibold uppercase text-slate-400 block mb-1">
-                      From Date (Optional)
-                    </label>
-                    <input
-                      type="date"
-                      value={reportFrom}
-                      onChange={(e) => setReportFrom(e.target.value)}
-                      className="w-full bg-slate-900 border border-slate-700 text-xs text-slate-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] font-semibold uppercase text-slate-400 block mb-1">
-                      To Date (Optional)
-                    </label>
-                    <input
-                      type="date"
-                      value={reportTo}
-                      onChange={(e) => setReportTo(e.target.value)}
-                      className="w-full bg-slate-900 border border-slate-700 text-xs text-slate-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                    />
-                  </div>
-
-                  <div className="flex items-end gap-2">
-                    <button
-                      onClick={handleFetchReportPreview}
-                      disabled={loadingReport}
-                      className="flex-1 bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white px-3 py-2 rounded-lg transition"
-                    >
-                      {loadingReport ? 'Querying...' : 'Preview Data'}
-                    </button>
-                    <button
-                      onClick={() => handleExport(ReportFormat.CSV)}
-                      disabled={exportingFormat !== null}
-                      className="bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white px-3 py-2 rounded-lg transition"
-                    >
-                      CSV
-                    </button>
-                    <button
-                      onClick={() => handleExport(ReportFormat.PDF)}
-                      disabled={exportingFormat !== null}
-                      className="bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white px-3 py-2 rounded-lg transition"
-                    >
-                      PDF
-                    </button>
-                  </div>
-                </div>
-
-                {/* Report Preview Table */}
-                {reportPreview && (
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between text-xs text-slate-400">
-                      <span>
-                        Showing {reportPreview.rows.length} rows for{' '}
-                        <strong className="text-white">{reportPreview.metadata.title}</strong>
-                      </span>
-                      <span>Generated: {new Date(reportPreview.metadata.generatedAt).toLocaleString()}</span>
-                    </div>
-
-                    <div className="overflow-x-auto max-h-96 border border-slate-800 rounded-xl">
-                      <table className="w-full text-left text-xs text-slate-300">
-                        <thead className="bg-slate-800/80 text-slate-300 uppercase tracking-wider font-semibold sticky top-0">
-                          <tr>
-                            {reportPreview.headers.map((h, i) => (
-                              <th key={i} className="px-4 py-3 whitespace-nowrap">
-                                {h}
-                              </th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-800">
-                          {reportPreview.rows.map((row, rIdx) => (
-                            <tr key={rIdx} className="hover:bg-slate-800/30">
-                              {reportPreview.columns.map((col, cIdx) => (
-                                <td key={cIdx} className="px-4 py-2.5 whitespace-nowrap">
-                                  {row[col] !== null && row[col] !== undefined
-                                    ? String(row[col])
-                                    : '—'}
-                                </td>
-                              ))}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </main>
-
-        <Footer />
+    <section aria-labelledby="report-heading" className="space-y-4">
+      <h2 id="report-heading" className="text-lg font-semibold">Lists to download</h2>
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="text-sm font-medium max-sm:w-full">
+          Report
+          <select value={type} onChange={(event) => setType(event.target.value as ReportType)} className={field}>
+            {REPORTS.map((report) => <option key={report.value} value={report.value}>{report.label}</option>)}
+          </select>
+        </label>
+        <label className="text-sm font-medium max-sm:w-full">From<input type="date" max={to || undefined} value={from} onChange={(event) => setFrom(event.target.value)} className={field} /></label>
+        <label className="text-sm font-medium max-sm:w-full">To<input type="date" min={from || undefined} value={to} onChange={(event) => setTo(event.target.value)} className={field} /></label>
+        <DownloadButton key={`${query}-csv`} endpoint={`/reports/export?${query}&format=${ReportFormat.CSV}`} filename={file(ReportFormat.CSV)} className={button}>CSV for Excel</DownloadButton>
+        <DownloadButton key={`${query}-pdf`} endpoint={`/reports/export?${query}&format=${ReportFormat.PDF}`} filename={file(ReportFormat.PDF)} className={button}>PDF</DownloadButton>
       </div>
-    </ProtectedRoute>
+      {!current ? (
+        <div className="flex justify-center py-12"><ETALoader size="md" label="Loading" /></div>
+      ) : current.error ? (
+        <Notice type="error">{current.error}</Notice>
+      ) : !current.data?.rows.length ? (
+        <EmptyState title="Nothing in this period" />
+      ) : (
+        <>
+          <div className="overflow-x-auto rounded-xl border border-line bg-surface">
+            <table className="w-full text-sm">
+              <thead className="bg-raised">
+                <tr>{current.data.headers.map((name) => <th key={name} scope="col" className="whitespace-nowrap px-4 py-2.5 text-start font-semibold">{name}</th>)}</tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {current.data.rows.slice(0, PREVIEW_ROWS).map((row, index) => (
+                  <tr key={index}>
+                    {current.data!.columns.map((column) => <td key={column} dir="auto" className="whitespace-nowrap px-4 py-2.5">{String(row[column] ?? '')}</td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {current.data.rows.length > PREVIEW_ROWS && (
+            <p className="text-sm text-ink-2">The first {PREVIEW_ROWS} of {current.data.rows.length}. The download has all of them.</p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function Reports() {
+  const { activeRole } = useAuth();
+  return (
+    <>
+      <PageHeading title="Reports" description="Figures of the whole academy and lists you can download." />
+      {activeRole !== UserRole.STAFF && <Overview />}
+      <ReportBuilder />
+    </>
+  );
+}
+
+export default function AdminReportsPage() {
+  return (
+    <Page roles={[UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.STAFF]}>
+      <Reports />
+    </Page>
   );
 }

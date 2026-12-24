@@ -1,209 +1,212 @@
 @import "tailwindcss";
 
+/* The theme button sets .dark on <html>; dark: classes must follow it, not the OS */
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  /* Font Family Fallback */
-  --font-inter: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Fira Sans', 'Droid Sans', 'Helvetica Neue', sans-serif;
-
-  /* ETA Brand Primary Palette */
-  --eta-navy: #073C84;
-  --eta-deep-blue: #0752B5;
-  --eta-blue: #0B7CEB;
-  --eta-bright-blue: #129BFF;
-  --eta-cyan: #16C4FF;
-  --eta-ink: #071B3B;
-  --eta-white: #FFFFFF;
-
-  /* ETA Gradients */
-  --eta-gradient-brand: linear-gradient(135deg, #073C84 0%, #0B7CEB 55%, #16C4FF 100%);
-  --eta-gradient-subtle: linear-gradient(180deg, rgba(7, 27, 59, 0.04) 0%, rgba(11, 124, 235, 0.06) 100%);
-  --eta-gradient-glow: radial-gradient(circle at 50% 0%, rgba(22, 196, 255, 0.18) 0%, rgba(11, 124, 235, 0.08) 45%, transparent 70%);
-
-  /* UI Tokens */
-  --background: #060E1A;
-  --foreground: #F0F6FC;
-  --surface: #0B172B;
-  --surface-raised: #0F2242;
-  --surface-border: rgba(22, 196, 255, 0.15);
-  --surface-border-hover: rgba(22, 196, 255, 0.4);
-
-  --eta-logo-header-height: 48px;
-  --eta-logo-mobile-height: 38px;
-}
-
-html:not(.dark),
-html.light {
-  --background: #F8FAFC;
-  --foreground: #0F172A;
+  /* Page */
+  --canvas: #F3F6FA;
   --surface: #FFFFFF;
-  --surface-raised: #F1F5F9;
-  --surface-border: rgba(11, 124, 235, 0.15);
-  --surface-border-hover: rgba(11, 124, 235, 0.35);
+  --raised: #E8EEF6;
+  --field: #FFFFFF;
+  --line: #D5DEEA;
+  --line-strong: #7D90AB;
+
+  /* Text */
+  --ink: #071324;
+  --ink-2: #36475E;
+  --ink-3: #55667D;
+
+  /* Brand: ETA navy and deep blue */
+  --brand: #0752B5;
+  --brand-hover: #073C84;
+  --brand-soft: #E0ECFB;
+  --accent: #0752B5;
+  --accent-line: #A9C8EF;
+
+  /* Status only, never decoration */
+  --ok: #0B6540;
+  --ok-soft: #DFF3E8;
+  --ok-line: #9FD6B9;
+  --ok-solid: #0F7A4E;
+  --warn: #7D4A00;
+  --warn-soft: #FCEFD6;
+  --warn-line: #E7C383;
+  --warn-solid: #9A5B00;
+  --bad: #A8231B;
+  --bad-soft: #FBE6E4;
+  --bad-line: #EDB1AB;
+  --bad-solid: #B92D24;
+
+  color-scheme: light;
 }
 
-body {
-  background-color: var(--background);
-  color: var(--foreground);
-  font-family: var(--font-inter), 'Segoe UI', Roboto, 'Noto Sans Arabic', 'Noto Sans Bengali', 'SolaimanLipi', Tahoma, sans-serif;
-  min-height: 100vh;
-  overflow-x: hidden;
-  selection-background-color: var(--eta-blue);
-  selection-color: #ffffff;
+.dark {
+  --canvas: #071324;
+  --surface: #0D1F38;
+  --raised: #15304F;
+  --field: #091A30;
+  --line: #203A5C;
+  --line-strong: #5F7BA1;
+
+  --ink: #EEF4FB;
+  --ink-2: #C0CDDE;
+  --ink-3: #96A9C2;
+
+  --brand: #0A62CC;
+  --brand-hover: #0752B5;
+  --brand-soft: #10335F;
+  --accent: #63C9FF;
+  --accent-line: #2A5F96;
+
+  --ok: #66D6A0;
+  --ok-soft: #0E3529;
+  --ok-line: #1F6148;
+  --warn: #F3C263;
+  --warn-soft: #3A2D13;
+  --warn-line: #6B5321;
+  --bad: #FF9E95;
+  --bad-soft: #431F21;
+  --bad-line: #7C3835;
+
+  color-scheme: dark;
 }
 
-[dir="rtl"] {
-  font-family: 'Segoe UI', 'Noto Sans Arabic', Tahoma, Arial, sans-serif;
-  text-align: right;
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-field: var(--field);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-soft: var(--brand-soft);
+  --color-accent: var(--accent);
+  --color-accent-line: var(--accent-line);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-ok-line: var(--ok-line);
+  --color-ok-solid: var(--ok-solid);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-warn-line: var(--warn-line);
+  --color-warn-solid: var(--warn-solid);
+  --color-bad: var(--bad);
+  --color-bad-soft: var(--bad-soft);
+  --color-bad-line: var(--bad-line);
+  --color-bad-solid: var(--bad-solid);
+
+  --font-sans: var(--font-anek-latin), var(--font-anek-bangla), var(--font-readex), system-ui, sans-serif;
+
+  /* The two smallest steps are larger than Tailwind's so that dense tables stay readable */
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.2rem;
+  --text-sm: 0.9375rem;
+  --text-sm--line-height: 1.4rem;
 }
 
-[lang="bn"] {
-  font-family: var(--font-inter), 'Noto Sans Bengali', 'SolaimanLipi', 'Kalpurush', 'Vrinda', sans-serif;
+@layer base {
+  body {
+    background-color: var(--canvas);
+    color: var(--ink);
+    font-family: var(--font-anek-latin), var(--font-anek-bangla), var(--font-readex), system-ui, sans-serif;
+    min-height: 100vh;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  button:not(:disabled),
+  summary,
+  select {
+    cursor: pointer;
+  }
+
+  /* Phones zoom the page when a focused field has text below 16px */
+  @media (max-width: 767px) {
+    input:not([type="checkbox"], [type="radio"]),
+    select,
+    textarea {
+      font-size: 1rem !important;
+    }
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--brand);
+    color: #ffffff;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
 }
 
-/* Ensure technical codes, identifiers, and currency codes remain LTR */
+[lang="ar"] body {
+  font-family: var(--font-readex), var(--font-anek-latin), system-ui, sans-serif;
+}
+
+/* Codes, amounts and identifiers read left to right in every language */
 .bidi-ltr {
-  direction: ltr !important;
+  direction: ltr;
   unicode-bidi: isolate;
-  text-align: left;
 }
 
-/* Bi-directional safe rendering for user-generated text */
+/* Text typed by people follows its own direction */
 .bidi-auto {
-  direction: auto;
   unicode-bidi: plaintext;
 }
 
-::selection {
-  background: rgba(11, 124, 235, 0.4);
-  color: #ffffff;
-}
-
-/* Custom Sleek Scrollbar */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.2);
-  border-radius: 9999px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(22, 196, 255, 0.5);
-}
-* {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
-}
-
-/* Glassmorphic Cards */
 .glass-panel {
-  background: rgba(11, 23, 43, 0.75);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid var(--surface-border);
-  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
-}
-
-html:not(.dark) .glass-panel,
-html.light .glass-panel {
-  background: rgba(255, 255, 255, 0.92);
-  border: 1px solid rgba(226, 232, 240, 0.9);
-  box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.06);
-}
-
-.glass-panel-hover {
-  transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  background: var(--surface);
+  border: 1px solid var(--line);
 }
 
 .glass-panel-hover:hover {
-  border-color: var(--surface-border-hover);
-  transform: translateY(-2px);
-  box-shadow: 0 12px 40px -8px rgba(18, 155, 255, 0.25);
+  border-color: var(--line-strong);
 }
 
-html:not(.dark) .glass-panel-hover:hover,
-html.light .glass-panel-hover:hover {
-  border-color: rgba(11, 124, 235, 0.45);
-  box-shadow: 0 10px 30px -4px rgba(11, 124, 235, 0.15);
-}
-
-/* ETA Brand Glow Button */
 .btn-brand-primary {
-  background: var(--eta-gradient-brand);
+  background: var(--brand);
   color: #ffffff;
   font-weight: 600;
-  transition: all 0.25s ease;
-  box-shadow: 0 4px 20px rgba(11, 124, 235, 0.35);
 }
 
-.btn-brand-primary:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 6px 28px rgba(22, 196, 255, 0.55);
-}
-
-/* ETA Brand Official Animated Loader */
-.eta-loader {
-  width: 72px;
-  height: 72px;
-  display: grid;
-  place-items: center;
-  position: relative;
-}
-
-.eta-loader::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border: 3px solid rgba(11, 124, 235, 0.18);
-  border-top-color: #0B7CEB;
-  border-right-color: #16C4FF;
-  border-radius: 50%;
-  animation: eta-spin 0.9s linear infinite;
-}
-
-.eta-loader img {
-  width: 48px;
-  height: 48px;
-  object-fit: contain;
-  animation: eta-pulse 1.4s ease-in-out infinite;
-}
-
-.eta-loader-sm {
-  width: 36px;
-  height: 36px;
-}
-
-.eta-loader-sm::before {
-  border-width: 2px;
-}
-
-.eta-loader-sm img {
-  width: 24px;
-  height: 24px;
-}
-
-@keyframes eta-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes eta-pulse {
-  0%, 100% {
-    transform: scale(0.92);
-    opacity: 0.8;
-  }
-  50% {
-    transform: scale(1.04);
-    opacity: 1;
-  }
+.btn-brand-primary:hover:not(:disabled) {
+  background: var(--brand-hover);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .eta-loader::before,
-  .eta-loader img {
-    animation: none;
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media print {
+  :root,
+  .dark {
+    --canvas: #ffffff;
+    --surface: #ffffff;
+    --raised: #ffffff;
+    --ink: #000000;
+    --ink-2: #222222;
+    --ink-3: #444444;
   }
 }

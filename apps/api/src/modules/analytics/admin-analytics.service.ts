@@ -1,5 +1,6 @@
+import { getEnv } from '../../config/env.js';
 import mongoose from 'mongoose';
-import {
+import { UserStatus, AdmissionStatus, AttendanceSessionStatus, SubmissionStatus,
   UserRole,
   EnrollmentStatus,
   AttendanceStatus,
@@ -46,7 +47,7 @@ export class AdminAnalyticsService {
 
     const activeStudents = await User.countDocuments({
       roles: UserRole.STUDENT,
-      status: 'active',
+      status: UserStatus.ACTIVE,
     });
 
     const studentGrowthQuery: Record<string, any> = {
@@ -123,11 +124,11 @@ export class AdminAnalyticsService {
     const overallAttendanceRate =
       totalAttendanceCount > 0
         ? Math.round(((presentCount + lateCount) / totalAttendanceCount) * 100)
-        : 100;
+        : null;
 
     // 4. Assessment Performance
     const attemptQuery: Record<string, any> = {
-      status: 'GRADED',
+      gradingStatus: { $in: ['AUTO_GRADED', 'MANUALLY_GRADED'] },
     };
     if (batchFilter) attemptQuery.batchId = batchFilter;
     if (fromDate || toDate) {
@@ -171,7 +172,7 @@ export class AdminAnalyticsService {
     const totalApplications = await AdmissionApplication.countDocuments(appQuery);
     const enrolledApplications = await AdmissionApplication.countDocuments({
       ...appQuery,
-      status: 'ENROLLED',
+      status: AdmissionStatus.ENROLLED,
     });
     const applicationConversionRate =
       totalApplications > 0 ? Math.round((enrolledApplications / totalApplications) * 100) : 0;
@@ -186,9 +187,15 @@ export class AdminAnalyticsService {
       if (toDate) paymentQuery.paidAt.$lte = toDate;
     }
     const completedPayments = await Payment.find(paymentQuery).select('amountMinor currency').lean();
+    // Amounts in different currencies cannot be added up, so report the most used one
+    const currencyCounts = new Map<string, number>();
+    for (const p of completedPayments) {
+      currencyCounts.set(p.currency, (currencyCounts.get(p.currency) ?? 0) + 1);
+    }
+    const currency = [...currencyCounts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? getEnv().DEFAULT_CURRENCY;
     let grossRevenueMinor = 0;
     for (const p of completedPayments) {
-      grossRevenueMinor += p.amountMinor;
+      if (p.currency === currency) grossRevenueMinor += p.amountMinor;
     }
 
     const refundQuery: Record<string, any> = {
@@ -199,29 +206,29 @@ export class AdminAnalyticsService {
       if (fromDate) refundQuery.refundedAt.$gte = fromDate;
       if (toDate) refundQuery.refundedAt.$lte = toDate;
     }
-    const completedRefunds = await Refund.find(refundQuery).select('amountMinor').lean();
+    const completedRefunds = await Refund.find(refundQuery).select('amountMinor currency').lean();
     let refundAmountMinor = 0;
     for (const r of completedRefunds) {
-      refundAmountMinor += r.amountMinor;
+      if (!r.currency || r.currency === currency) refundAmountMinor += r.amountMinor;
     }
 
-    const netRevenueMinor = Math.max(0, grossRevenueMinor - refundAmountMinor);
+    const netRevenueMinor = grossRevenueMinor - refundAmountMinor;
 
     // 8. Teacher Activity
     const teachers = await User.find({ roles: UserRole.TEACHER }).select('_id name email').lean();
     const teacherActivity: ITeacherActivityItem[] = [];
 
     const finalizedSessions = await AttendanceSession.find({
-      status: 'FINALIZED',
-    }).select('takenBy').lean();
+      status: AttendanceSessionStatus.FINALIZED,
+    }).select('finalizedBy').lean();
 
-    const createdAssignments = await Assignment.find().select('createdBy').lean();
-    const gradedSubmissions = await AssignmentSubmission.find({ status: 'GRADED' }).select('reviewedBy').lean();
+    const createdAssignments = await Assignment.find().select('teacherId').lean();
+    const gradedSubmissions = await AssignmentSubmission.find({ status: SubmissionStatus.GRADED }).select('reviewedBy').lean();
 
     for (const t of teachers) {
       const tId = t._id.toString();
-      const sessionsTaught = finalizedSessions.filter((s: any) => s.takenBy?.toString() === tId).length;
-      const assignsCreated = createdAssignments.filter((a: any) => a.createdBy?.toString() === tId).length;
+      const sessionsTaught = finalizedSessions.filter((s: any) => s.finalizedBy?.toString() === tId).length;
+      const assignsCreated = createdAssignments.filter((a: any) => a.teacherId?.toString() === tId).length;
       const subsGraded = gradedSubmissions.filter((s: any) => s.reviewedBy?.toString() === tId).length;
 
       teacherActivity.push({
@@ -235,20 +242,27 @@ export class AdminAnalyticsService {
       });
     }
 
-    // 9. Growth Trend (Monthly / Weekly intervals)
-    const growthTrend: Array<{ label: string; newStudents: number; newEnrollments: number }> = [];
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const currentMonth = new Date().getMonth();
-    for (let i = 5; i >= 0; i--) {
-      const targetMonthIndex = (currentMonth - i + 12) % 12;
-      const label = months[targetMonthIndex] ?? 'N/A';
-      // Deterministic spread from actual database counts
-      growthTrend.push({
-        label,
-        newStudents: Math.max(0, Math.round(studentGrowth / 6)),
-        newEnrollments: Math.max(0, Math.round(totalEnrollments / 6)),
-      });
-    }
+    // 9. Growth over the last six calendar months
+    const now = new Date();
+    const growthTrend = await Promise.all(
+      Array.from({ length: 6 }, async (_, index) => {
+        const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5 + index, 1));
+        const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1));
+        const period = { $gte: start, $lt: end };
+        const enrollmentScope: Record<string, any> = { enrollmentDate: period };
+        if (courseFilter) enrollmentScope.courseId = courseFilter;
+        if (batchFilter) enrollmentScope.batchId = batchFilter;
+        const [newStudents, newEnrollments] = await Promise.all([
+          User.countDocuments({ roles: UserRole.STUDENT, createdAt: period }),
+          Enrollment.countDocuments(enrollmentScope),
+        ]);
+        return {
+          label: start.toLocaleDateString('en', { month: 'short', timeZone: 'UTC' }),
+          newStudents,
+          newEnrollments,
+        };
+      }),
+    );
 
     const summary: IAdminAnalyticsSummary = {
       totalStudents,
@@ -267,7 +281,7 @@ export class AdminAnalyticsService {
       grossRevenueMinor,
       refundAmountMinor,
       netRevenueMinor,
-      currency: 'USD',
+      currency,
     };
 
     return {

@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import {
   CertificateStatus,
   CertificateType,
+  EnrollmentStatus,
   UserRole,
   NotificationType,
   NotificationCategory,
@@ -38,6 +39,8 @@ import {
 import { AuditService } from '../audit/audit.service.js';
 import { AuditAction, AuditCategory, AuditSeverity, AuditResult, AuditActorType } from '@eta/types';
 import { toValidObjectId } from '@eta/utils';
+import { containsText } from '../../common/text.js';
+import { getCertificateSignatories } from '../../config/env.js';
 
 export class CertificateService {
   /**
@@ -140,6 +143,11 @@ export class CertificateService {
       enrollment?.updatedAt ||
       new Date();
 
+    const instructorIds = batch?.teacherIds?.length ? batch.teacherIds : (course.teacherIds ?? []);
+    const instructors = instructorIds.length
+      ? await User.find({ _id: { $in: instructorIds } }).select('name').lean()
+      : [];
+
     // 4. Build Immutable Credential Snapshot
     const credentialSnapshot = {
       studentName: student.name || 'Student',
@@ -148,17 +156,14 @@ export class CertificateService {
       courseCode: course.code,
       programTitle: undefined,
       batchCode: batch?.batchCode,
-      finalPercentage: gradeResult?.finalPercentage ?? 100,
+      finalPercentage: gradeResult?.finalPercentage,
       letterGrade: gradeResult?.letterGrade || 'Pass',
-      gpa: gradeResult?.gpa ?? 4.0,
+      gpa: gradeResult?.gpa,
       completionDate: completionDate instanceof Date ? completionDate.toISOString() : new Date().toISOString(),
       issuerOrganization: 'Exploratory Training Academy',
-      instructorNames: course.teacherIds?.length ? [course.teacherIds.map((t: any) => t.toString()).join(', ')] : [],
+      instructorNames: instructors.map((instructor) => instructor.name),
       issuedByRole: (actor as any).activeRole || 'ADMIN',
-      authorizedSignatures: [
-        { name: 'Dr. Katherine Vance', title: 'Director of Academic Affairs' },
-        { name: 'Prof. Marcus Chen', title: 'Chair of Certification Board' },
-      ],
+      authorizedSignatures: getCertificateSignatories(),
     };
 
     // 5. Persist Certificate Document
@@ -199,6 +204,8 @@ export class CertificateService {
         title: `Certificate Issued: ${certDoc.title}`,
         body: `Congratulations! Your official certificate for "${course.title}" has been issued.`,
         actionUrl: '/student/certificates',
+        sourceType: 'Certificate',
+        sourceId: certDoc._id.toString(),
         metadata: {
           certificateId: certDoc._id.toString(),
           certificateNumber: certDoc.certificateNumber,
@@ -256,6 +263,7 @@ export class CertificateService {
     if (!targetStudentIds || targetStudentIds.length === 0) {
       const enrollmentsQuery: Record<string, any> = {
         courseId: new mongoose.Types.ObjectId(dto.courseId),
+        status: { $in: [EnrollmentStatus.ACTIVE, EnrollmentStatus.COMPLETED] },
       };
       if (dto.batchId) {
         enrollmentsQuery.batchId = new mongoose.Types.ObjectId(dto.batchId);
@@ -305,17 +313,13 @@ export class CertificateService {
   static async verifyCertificate(identifier: string): Promise<CertificateVerificationResponse> {
     const cleanId = identifier.trim();
 
-    // Support verification by verificationCode, certificateNumber, or MongoDB ObjectId
+    // Only the printed number or the verification code. Internal ids are not credentials.
     const query: Record<string, any> = {
       $or: [
         { verificationCode: cleanId },
         { certificateNumber: cleanId.toUpperCase() },
       ],
     };
-
-    if (mongoose.Types.ObjectId.isValid(cleanId)) {
-      query.$or.push({ _id: new mongoose.Types.ObjectId(cleanId) });
-    }
 
     const cert = await CertificateModel.findOne(query).lean();
     if (!cert) {
@@ -345,8 +349,6 @@ export class CertificateService {
       issuedAt: cert.issuedAt.toISOString(),
       completionDate: cert.completionDate ? cert.completionDate.toISOString() : cert.issuedAt.toISOString(),
       issuerOrganization: cert.credentialSnapshot.issuerOrganization || 'Exploratory Training Academy',
-      letterGrade: cert.grade,
-      gpa: cert.gpa,
       isRevoked,
       revokedAt: cert.revokedAt ? cert.revokedAt.toISOString() : null,
       revocationReason: isRevoked ? cert.revocationReason : null,
@@ -423,6 +425,9 @@ export class CertificateService {
 
     const oldCert = await CertificateModel.findById(certificateId);
     if (!oldCert) throw new NotFoundError('Certificate');
+    if (oldCert.status !== CertificateStatus.ISSUED) {
+      throw new BadRequestError('Only an active certificate can be reissued');
+    }
 
     // Issue new replacement certificate
     const newCertDto: IssueCertificateDto = {
@@ -621,10 +626,10 @@ export class CertificateService {
     }
     if (query.search) {
       filter.$or = [
-        { certificateNumber: { $regex: query.search.trim(), $options: 'i' } },
-        { title: { $regex: query.search.trim(), $options: 'i' } },
-        { 'credentialSnapshot.studentName': { $regex: query.search.trim(), $options: 'i' } },
-        { 'credentialSnapshot.courseTitle': { $regex: query.search.trim(), $options: 'i' } },
+        { certificateNumber: containsText(query.search) },
+        { title: containsText(query.search) },
+        { 'credentialSnapshot.studentName': containsText(query.search) },
+        { 'credentialSnapshot.courseTitle': containsText(query.search) },
       ];
     }
 

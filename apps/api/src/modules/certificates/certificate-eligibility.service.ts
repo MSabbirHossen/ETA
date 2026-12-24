@@ -116,7 +116,7 @@ export class CertificateEligibilityService {
           : `Course progress below required threshold (${progress}% < ${minProgress}%)`,
       });
       if (!isProgressSatisfied) {
-        reasons.push(`Course progress (${progress}%) is below minimum requirement (${minProgress}%).`);
+        reasons.push(`Course progress is ${progress}% and must be ${minProgress}%. Mark the enrolment as completed when the student has finished.`);
       }
 
       // Payment Check — Authoritative Finance Module Integration (PRD §50)
@@ -252,12 +252,13 @@ export class CertificateEligibilityService {
         });
       }
     } catch {
-      // In case attendance lookup is not applicable, treat as satisfied
+      // An unknown attendance record must not pass as a satisfied one
       factors.push({
         factor: 'ATTENDANCE',
-        satisfied: true,
-        details: 'Attendance criteria waived or verified',
+        satisfied: false,
+        details: 'Attendance could not be checked',
       });
+      reasons.push('Attendance could not be checked. Try again.');
     }
 
     // 5. Existing Active Certificate Check

@@ -196,7 +196,8 @@ describe('Phase 14 — Analytics Engine, Reports & Exports', () => {
 
       expect(analytics.summary.courseCompletion).toBe(0);
       expect(analytics.summary.assessmentScore).toBeNull();
-      expect(analytics.summary.attendanceRate).toBe(100);
+      // No classes held yet is "no data", not perfect attendance
+      expect(analytics.summary.attendanceRate).toBeNull();
       expect(analytics.summary.learningStreak).toBe(0);
       expect(analytics.subjectPerformance).toEqual([]);
     });
@@ -298,7 +299,7 @@ describe('Phase 14 — Analytics Engine, Reports & Exports', () => {
       expect(student?.attendanceRate).toBe(0);
       expect(student?.missingAssignmentsCount).toBe(2);
       expect(student?.reasons.length).toBeGreaterThanOrEqual(2);
-      expect(student?.reasons.some((r) => r.includes('Attendance rate'))).toBe(true);
+      expect(student?.reasons.some((r) => r.includes('Attendance is'))).toBe(true);
       expect(student?.reasons.some((r) => r.includes('overdue assignments'))).toBe(true);
     });
   });
@@ -311,7 +312,9 @@ describe('Phase 14 — Analytics Engine, Reports & Exports', () => {
       vi.spyOn(User, 'countDocuments')
         .mockResolvedValueOnce(50 as any) // totalStudents
         .mockResolvedValueOnce(45 as any) // activeStudents
-        .mockResolvedValueOnce(10 as any); // studentGrowth
+        .mockResolvedValueOnce(10 as any) // studentGrowth
+        .mockResolvedValue(2 as any); // per month
+      vi.spyOn(Enrollment, 'countDocuments').mockResolvedValue(3 as any);
 
       vi.spyOn(Enrollment, 'find').mockReturnValue({
         populate: vi.fn().mockReturnThis(),
@@ -348,13 +351,13 @@ describe('Phase 14 — Analytics Engine, Reports & Exports', () => {
       // Payments: 100,000 minor units ($1,000)
       vi.spyOn(Payment, 'find').mockReturnValue({
         select: vi.fn().mockReturnThis(),
-        lean: vi.fn().mockResolvedValue([{ amountMinor: 100000 }]),
+        lean: vi.fn().mockResolvedValue([{ amountMinor: 100000, currency: 'USD' }]),
       } as any);
 
       // Refunds: 20,000 minor units ($200)
       vi.spyOn(Refund, 'find').mockReturnValue({
         select: vi.fn().mockReturnThis(),
-        lean: vi.fn().mockResolvedValue([{ amountMinor: 20000 }]),
+        lean: vi.fn().mockResolvedValue([{ amountMinor: 20000, currency: 'USD' }]),
       } as any);
 
       vi.spyOn(User, 'find').mockReturnValue({

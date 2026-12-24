@@ -3,9 +3,10 @@ import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import { API_BASE_PATH } from '@eta/config';
-import { getEnv } from './config/env.js';
+import { getEnv, isAllowedOrigin } from './config/env.js';
 import { errorHandler } from './middleware/error-handler.js';
 import { notFoundHandler } from './middleware/not-found.js';
+import { authRateLimit, globalRateLimit } from './middleware/rate-limit.js';
 import { cacheControlMiddleware } from './middleware/cache-control.js';
 import { healthRouter } from './modules/health/health.route.js';
 import { authRouter } from './modules/auth/auth.route.js';
@@ -40,42 +41,33 @@ import { cronRouter } from './modules/cron/cron.route.js';
  * without binding to a port.
  */
 export function createApp(): express.Application {
-  const { FRONTEND_URL, NODE_ENV } = getEnv();
+  const { NODE_ENV, TRUST_PROXY } = getEnv();
   const app = express();
+  app.set('trust proxy', NODE_ENV === 'production' ? TRUST_PROXY : false);
+  // Every query value is a plain string. The default parser turns ?role[$ne]=x into an
+  // object, which would let a visitor put MongoDB operators into a filter. This must be
+  // set before the first app.use(), which fixes the parser in place.
+  app.set('query parser', (query: string) => Object.fromEntries(new URLSearchParams(query)));
 
   // Security headers — PRD §73
   app.use(helmet());
 
-  // CORS — PRD §73
-  const normalizedFrontendUrl = FRONTEND_URL.replace(/\/+$/, '');
+  // Only the configured websites may call the API from a browser.
   app.use(
     cors({
-      origin: (origin, callback) => {
-        if (!origin) return callback(null, true);
-        const normalizedOrigin = origin.replace(/\/+$/, '');
-        if (
-          origin === FRONTEND_URL ||
-          normalizedOrigin === normalizedFrontendUrl ||
-          origin === 'http://localhost:3000' ||
-          origin === 'http://127.0.0.1:3000' ||
-          (NODE_ENV === 'development' && origin.startsWith('http://localhost:')) ||
-          (NODE_ENV === 'development' && origin.startsWith('http://127.0.0.1:'))
-        ) {
-          return callback(null, true);
-        }
-        callback(null, true); // Permissive in dev, or FRONTEND_URL
-      },
+      origin: (origin, callback) => callback(null, !origin || isAllowedOrigin(origin)),
       credentials: true,
+      maxAge: 86_400,
     }),
   );
 
-  // Request parsing
-  app.use(express.json({ limit: '10mb' }));
-  app.use(express.urlencoded({ extended: true }));
+  app.use(globalRateLimit);
+
+  app.use(express.json({ limit: '1mb' }));
 
   // Request logging — PRD §79 (only in non-test)
   if (NODE_ENV !== 'test') {
-    app.use(morgan('short'));
+    app.use(morgan(NODE_ENV === 'production' ? 'combined' : 'dev'));
   }
 
   // Cache-Control headers — PRD §77, Phase 17
@@ -83,7 +75,7 @@ export function createApp(): express.Application {
 
   // ── API Routes ───────────────────────────────────────────────
   app.use(`${API_BASE_PATH}/health`, healthRouter);
-  app.use(`${API_BASE_PATH}/auth`, authRouter);
+  app.use(`${API_BASE_PATH}/auth`, authRateLimit, authRouter);
   app.use(`${API_BASE_PATH}/users`, userRouter);
   app.use(API_BASE_PATH, academicRouter);
   app.use(API_BASE_PATH, learningRouter);

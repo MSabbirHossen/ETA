@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { MessagingAuthorizationService } from './messaging-authorization.service.js';
 import { MessagingService } from './messaging.service';
 import { sendSuccess, sendCreated, sendNoContent } from '../../common/response';
 import { UserRole } from '@eta/types';
@@ -13,6 +14,23 @@ export class MessagingController {
       const activeRole = ((req as any).activeRole || user.activeRole) as UserRole;
       const result = await MessagingService.listConversations(user, activeRole, req.query as any);
       sendSuccess(res, result);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * GET /api/v1/conversations/contacts
+   */
+  static async listContacts(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const user = (req as any).user;
+      const contacts = await MessagingAuthorizationService.listContacts(
+        user._id.toString(),
+        user.activeRole,
+        typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 100) : '',
+      );
+      sendSuccess(res, contacts);
     } catch (err) {
       next(err);
     }

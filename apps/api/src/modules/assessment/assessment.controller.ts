@@ -124,7 +124,7 @@ export class AssessmentController {
       if (!req.user) throw new UnauthorizedError();
       const assessments = await assessmentService.listAssessments(
         req.user._id.toString(),
-        req.user.roles as UserRole[],
+        req.user.activeRole,
         {
           courseId: req.query.courseId as string,
           batchId: req.query.batchId as string,
@@ -142,7 +142,7 @@ export class AssessmentController {
       if (!req.user) throw new UnauthorizedError();
       const assessment = await assessmentService.getAssessmentById(
         req.user._id.toString(),
-        req.user.roles as UserRole[],
+        req.user.activeRole,
         req.params.id as string
       );
       return sendSuccess(res, assessment, 'Assessment retrieved successfully');
@@ -203,6 +203,15 @@ export class AssessmentController {
         req.params.attemptId as string
       );
       return sendSuccess(res, attempt, 'Attempt retrieved successfully');
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async listMyAttempts(req: Request, res: Response, next: NextFunction) {
+    try {
+      if (!req.user) throw new UnauthorizedError();
+      return sendSuccess(res, await assessmentService.listStudentAttempts(req.user._id.toString()));
     } catch (err) {
       next(err);
     }

@@ -1,6 +1,41 @@
 import type { Request, Response, NextFunction } from 'express';
 import type { ApiErrorResponse } from '@eta/types';
-import { AppError, ValidationError } from '../common/errors.js';
+import mongoose from 'mongoose';
+import { ZodError } from 'zod';
+import {
+  AppError,
+  BadRequestError,
+  ConflictError,
+  PayloadTooLargeError,
+  ValidationError,
+} from '../common/errors.js';
+
+/** Turns errors caused by bad input into the matching 4xx error. */
+function normalizeError(err: Error): Error {
+  if (err instanceof ZodError) {
+    return new ValidationError(
+      err.issues.map((issue) => ({ field: issue.path.join('.'), message: issue.message })),
+    );
+  }
+  if (err instanceof mongoose.Error.ValidationError) {
+    return new ValidationError(
+      Object.values(err.errors).map((issue) => ({ field: issue.path, message: issue.message })),
+    );
+  }
+  if (err instanceof mongoose.Error.CastError) {
+    return new ValidationError([{ field: err.path, message: `Invalid value for ${err.path}` }]);
+  }
+  if (err instanceof mongoose.Error.VersionError) {
+    return new ConflictError('This record was changed by someone else. Reload and try again.');
+  }
+  if (err.name === 'BSONError') return new BadRequestError('Invalid identifier');
+
+  const { code, type } = err as Error & { code?: unknown; type?: unknown };
+  if (code === 11000) return new ConflictError('A record with the same unique value already exists');
+  if (type === 'entity.parse.failed') return new BadRequestError('Request body is not valid JSON');
+  if (type === 'entity.too.large') return new PayloadTooLargeError();
+  return err;
+}
 
 /**
  * Global error handler middleware — PRD §66, §78
@@ -10,11 +45,13 @@ import { AppError, ValidationError } from '../common/errors.js';
  * Unexpected errors return a generic 500 to avoid leaking internals.
  */
 export function errorHandler(
-  err: Error,
+  error: Error,
   _req: Request,
   res: Response,
   _next: NextFunction,
 ): void {
+  const err = normalizeError(error);
+
   if (err instanceof ValidationError) {
     const response: ApiErrorResponse = {
       success: false,
@@ -40,6 +77,8 @@ export function errorHandler(
   const isDbDisconnectedError =
     err.name === 'MongooseError' ||
     err.name === 'MongooseServerSelectionError' ||
+    err.name === 'MongoServerSelectionError' ||
+    err.name === 'MongoNetworkError' ||
     err.message?.includes('buffering timed out') ||
     err.message?.includes('connection is disconnected');
 
@@ -60,7 +99,7 @@ export function errorHandler(
 
     const response: ApiErrorResponse = {
       success: false,
-      message: 'Database temporarily unavailable. Please verify MongoDB connection or Atlas IP whitelist.',
+      message: 'The service is temporarily unavailable. Please try again shortly.',
       code: 'DATABASE_UNAVAILABLE',
     };
     res.status(503).json(response);

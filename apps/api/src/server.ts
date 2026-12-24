@@ -1,7 +1,10 @@
 import { createApp } from './app.js';
 import { getEnv } from './config/env.js';
-import { connectDatabase } from './config/database.js';
+import { connectDatabase, disconnectDatabase } from './config/database.js';
 import { initializeFirebase } from './config/firebase.js';
+import { EmailService } from './modules/communication/email/email.service.js';
+import { SmtpEmailAdapter } from './modules/communication/email/email.adapter.js';
+import { startScheduler } from './modules/cron/jobs.js';
 
 /**
  * Server entry point — PRD §64
@@ -10,7 +13,23 @@ import { initializeFirebase } from './config/firebase.js';
  * Graceful shutdown is handled for clean connection closure.
  */
 async function main(): Promise<void> {
-  const { PORT, NODE_ENV } = getEnv();
+  const env = getEnv();
+  const { PORT, NODE_ENV, ENABLE_SCHEDULER } = env;
+
+  if (env.SMTP_HOST && env.EMAIL_FROM) {
+    EmailService.setAdapter(
+      new SmtpEmailAdapter({
+        host: env.SMTP_HOST,
+        port: env.SMTP_PORT,
+        secure: env.SMTP_SECURE,
+        user: env.SMTP_USER,
+        password: env.SMTP_PASSWORD,
+        from: env.EMAIL_FROM,
+      }),
+    );
+  } else {
+    console.warn('SMTP is not configured: notification emails will not be delivered.');
+  }
 
   // Initialize external services
   initializeFirebase();
@@ -19,14 +38,12 @@ async function main(): Promise<void> {
     await connectDatabase();
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : String(err);
-    console.error(`❌ MongoDB connection failed on startup: ${errorMsg}`);
+    console.error(`MongoDB connection failed on startup: ${errorMsg}`);
     if (NODE_ENV === 'production') {
       throw err;
     }
     console.warn(
-      '⚠️  [DEV MODE] Starting API server in degraded mode without MongoDB connection.\n' +
-      '👉 To resolve: whitelist your current IP address on MongoDB Atlas (Network Access -> Add IP -> 0.0.0.0/0 for dev),\n' +
-      '   or specify a local/reachable MongoDB URI in apps/api/.env'
+      'Starting without a database (development only). Check MONGODB_URI in apps/api/.env.',
     );
   }
 
@@ -34,22 +51,34 @@ async function main(): Promise<void> {
   const app = createApp();
 
   const server = app.listen(PORT, () => {
-    console.log(`🚀 ETA API running on port ${PORT} [${NODE_ENV}]`);
+    console.log(`ETA API running on port ${PORT} [${NODE_ENV}]`);
   });
 
-  // Graceful shutdown
-  const shutdown = async (signal: string) => {
-    console.log(`\n${signal} received. Shutting down gracefully...`);
-    server.close(async () => {
-      const { disconnectDatabase } = await import('./config/database.js');
-      await disconnectDatabase();
-      console.log('Server closed.');
-      process.exit(0);
+  const stopScheduler = ENABLE_SCHEDULER ? startScheduler() : () => {};
+
+  let shuttingDown = false;
+  const shutdown = (signal: string, exitCode = 0) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`${signal} received. Shutting down.`);
+    stopScheduler();
+    // Open streams and idle connections must not keep the process alive forever
+    setTimeout(() => process.exit(exitCode || 1), 10_000).unref();
+    server.close(() => {
+      void disconnectDatabase().finally(() => process.exit(exitCode));
     });
+    server.closeIdleConnections();
   };
 
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('unhandledRejection', (reason) => {
+    console.error('Unhandled promise rejection:', reason);
+  });
+  process.on('uncaughtException', (err) => {
+    console.error('Uncaught exception:', err);
+    shutdown('uncaughtException', 1);
+  });
 }
 
 main().catch((err) => {

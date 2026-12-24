@@ -182,7 +182,7 @@ describe('Phase 15 — Audit Logging Engine (PRD §56)', () => {
       const res = auditQuerySchema.safeParse(excessiveQuery);
       expect(res.success).toBe(false);
       if (!res.success) {
-        expect(res.error.issues[0]?.message).toContain('Number must be less than or equal to 100');
+        expect(res.error.issues[0]?.message).toContain('<=100');
       }
     });
   });

@@ -1,8 +1,9 @@
 import { auth } from './firebase';
 import type { ApiSuccessResponse, ApiErrorResponse } from '@eta/types';
 
-const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api/v1';
+export const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api/v1'
+).replace(/\/+$/, '');
 
 export class ApiClientError extends Error {
   public readonly code: string;
@@ -28,10 +29,10 @@ interface RequestOptions extends RequestInit {
 }
 
 /**
- * Centralized authenticated API client — PRD §16, §66
+ * Centralized authenticated API client
  *
  * Automatically injects the latest Firebase ID token into request headers.
- * Unwraps standard PRD §66 response envelopes and throws structured errors.
+ * Unwraps standard response envelopes and throws structured errors.
  */
 export async function apiRequest<T = unknown>(
   endpoint: string,
@@ -71,9 +72,8 @@ export async function apiRequest<T = unknown>(
     if (err instanceof ApiClientError) {
       throw err;
     }
-    const message = err instanceof Error ? err.message : 'Network error';
     throw new ApiClientError(
-      `Unable to connect to ETA API server at ${url} (${message}). Check that the API server is running on port 5000.`,
+      'The academy server could not be reached. Check your connection and try again.',
       0,
       'NETWORK_ERROR',
     );
@@ -84,8 +84,11 @@ export async function apiRequest<T = unknown>(
 
   if (!response.ok) {
     const errorData = data as ApiErrorResponse | null;
+    const details = errorData?.errors?.map((item) => item.message).filter(Boolean) ?? [];
     throw new ApiClientError(
-      errorData?.message || `Request failed with status ${response.status}`,
+      details.length > 0
+        ? [...new Set(details)].join('. ')
+        : errorData?.message || `Request failed with status ${response.status}`,
       response.status,
       errorData?.code || 'HTTP_ERROR',
       errorData?.errors,
@@ -124,3 +127,30 @@ export const apiClient = {
   delete: <T>(endpoint: string, options?: RequestOptions) =>
     apiRequest<T>(endpoint, { ...options, method: 'DELETE' }),
 };
+
+/** Fetches a protected file and hands it to the browser as a download. */
+export async function downloadFile(endpoint: string, filename: string): Promise<void> {
+  const token = await auth?.currentUser?.getIdToken().catch(() => undefined);
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${endpoint}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+  } catch {
+    throw new ApiClientError(
+      'The academy server could not be reached. Check your connection and try again.',
+      0,
+      'NETWORK_ERROR',
+    );
+  }
+  if (!response.ok) {
+    const data = (await response.json().catch(() => null)) as ApiErrorResponse | null;
+    throw new ApiClientError(data?.message || 'The file could not be downloaded.', response.status);
+  }
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}

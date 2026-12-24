@@ -41,8 +41,22 @@ jobs:
       - name: Type-check TypeScript
         run: pnpm type-check
 
+      - name: Check for vulnerable packages
+        run: pnpm audit --prod --audit-level=high
+
+      - name: Cache MongoDB used by the integration tests
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/mongodb-binaries
+          key: mongodb-${{ runner.os }}-8.2.6
+
       - name: Run unit & integration tests
         run: pnpm test
+        env:
+          MONGODB_URI: mongodb://localhost:27017/eta_ci
+          FIREBASE_PROJECT_ID: ci-project
+          FIREBASE_CLIENT_EMAIL: ci@ci.iam.gserviceaccount.com
+          FIREBASE_PRIVATE_KEY: ci-key
 
       - name: Build applications & packages
         run: pnpm build
@@ -56,7 +70,7 @@ jobs:
           NEXT_PUBLIC_FIREBASE_API_KEY: ci-key
           NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: ci.firebaseapp.com
           NEXT_PUBLIC_FIREBASE_PROJECT_ID: ci-project
-          NEXT_PUBLIC_API_URL: http://localhost:5000/api/v1
+          NEXT_PUBLIC_API_URL: https://api.example.com/api/v1
 
   deploy:
     name: Production Deployment (Vercel)
@@ -106,6 +120,6 @@ jobs:
         run: |
           DEPLOY_OUTPUT=$(vercel deploy --prebuilt --prod --token=${{ secrets.VERCEL_TOKEN }})
           echo "url=$DEPLOY_OUTPUT" >> $GITHUB_OUTPUT
-          echo "### 🚀 Vercel Production Deployment Success" >> $GITHUB_STEP_SUMMARY
+          echo "### Vercel Production Deployment Success" >> $GITHUB_STEP_SUMMARY
           echo "Live URL: $DEPLOY_OUTPUT" >> $GITHUB_STEP_SUMMARY
           echo "Commit SHA: \`${{ github.sha }}\`" >> $GITHUB_STEP_SUMMARY

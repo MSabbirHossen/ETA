@@ -153,6 +153,8 @@ export interface ISubject {
 export interface IModule {
   _id: string;
   subjectId: string;
+  /** Present in module lists */
+  courseId?: string;
   title: string;
   description?: string | null;
   sequence: number;
@@ -168,6 +170,8 @@ export interface IModule {
 export interface IEnrollment {
   _id: string;
   studentId: string;
+  /** Present in the office's enrolment list */
+  studentName?: string;
   courseId: string;
   batchId: string;
   enrollmentDate: string;

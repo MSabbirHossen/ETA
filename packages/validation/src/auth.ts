@@ -25,7 +25,7 @@ export const updateProfileSchema = z.object({
  */
 export const switchRoleSchema = z.object({
   role: z.nativeEnum(UserRole, {
-    errorMap: () => ({ message: 'Invalid user role specified' }),
+    error: 'Invalid user role specified',
   }),
 });
 

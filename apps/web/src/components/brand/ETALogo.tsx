@@ -3,6 +3,7 @@ import Image from "next/image";
 
 export interface ETALogoProps {
   variant?: "horizontal" | "stacked" | "full" | "mark";
+  /** Background the logo sits on. Leave out to follow the page theme. */
   theme?: "dark" | "light";
   width?: number;
   height?: number;
@@ -17,19 +18,34 @@ export interface ETALogoProps {
  */
 export const ETALogo: React.FC<ETALogoProps> = ({
   variant = "horizontal",
-  theme = "dark",
+  theme,
   width,
   height,
   className = "",
   priority = false,
   alt = "Exploratory Training Academy",
 }) => {
+  // Both versions are in the page and CSS shows one, so the first paint is already right
+  if (!theme && variant !== "mark") {
+    const shared = { variant, width, height, priority };
+    return (
+      <span className={className}>
+        <span className="dark:hidden">
+          <ETALogo {...shared} alt={alt} theme="light" />
+        </span>
+        <span className="hidden dark:inline">
+          <ETALogo {...shared} alt={alt} theme="dark" />
+        </span>
+      </span>
+    );
+  }
+
   // 1. Icon / Mark Variant
   if (variant === "mark") {
     const markSrc = "/brand/svg/eta-symbol.svg";
     const resolvedSize = height || width || 40;
     return (
-      <div className={`inline-flex items-center justify-center ${className}`}>
+      <div className={`inline-flex shrink-0 items-center justify-center ${className}`}>
         <Image
           src={markSrc}
           alt={alt || "ETA Mark"}
@@ -52,7 +68,7 @@ export const ETALogo: React.FC<ETALogoProps> = ({
 
     const resolvedSize = height || width || 120;
     return (
-      <div className={`inline-flex items-center justify-center ${className}`}>
+      <div className={`inline-flex shrink-0 items-center justify-center ${className}`}>
         <Image
           src={stackedSrc}
           alt={alt}
@@ -76,7 +92,7 @@ export const ETALogo: React.FC<ETALogoProps> = ({
   const resolvedWidth = width || Math.round(resolvedHeight * 3.52);
 
   return (
-    <div className={`inline-flex items-center ${className}`}>
+    <div className={`inline-flex shrink-0 items-center ${className}`}>
       <Image
         src={logoSrc}
         alt={alt}

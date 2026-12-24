@@ -19,9 +19,9 @@ export interface ICredentialSnapshot {
   courseCode?: string;
   programTitle?: string;
   batchCode?: string;
-  finalPercentage: number;
+  finalPercentage?: number;
   letterGrade: string;
-  gpa: number;
+  gpa?: number;
   completionDate: string; // ISO 8601 string
   issuerOrganization: string; // 'Exploratory Training Academy'
   instructorNames?: string[];

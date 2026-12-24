@@ -637,7 +637,7 @@ describe('Phase 9 Certificates & Digital Credentials Engine', () => {
   });
 
   describe('Digital Artifact Rendering', () => {
-    it('generates compliant SVG and PDF artifacts with official ETA brand tokens', () => {
+    it('renders the certificate as SVG and PDF, using SVG for names the PDF fonts cannot draw', () => {
       const sampleCert: any = {
         certificateNumber: 'ETA-2026-WEB-12345678',
         verificationCode: 'v_abc123',
@@ -652,15 +652,19 @@ describe('Phase 9 Certificates & Digital Credentials Engine', () => {
       };
 
       const svg = CertificateGeneratorService.generateSVG(sampleCert);
-      expect(svg).toContain('EXPLORATORY TRAINING ACADEMY');
+      expect(svg).toContain('Exploratory Training Academy');
       expect(svg).toContain('Alice Explorer');
       expect(svg).toContain('ETA-2026-WEB-12345678');
-      expect(svg).toContain('#073C84'); // Brand Navy token
-      expect(svg).toContain('#16C4FF'); // Brand Cyan token
 
       const pdf = CertificateGeneratorService.generatePDFBuffer(sampleCert);
       expect(Buffer.isBuffer(pdf)).toBe(true);
       expect(pdf.toString('utf-8', 0, 8)).toContain('%PDF-1.4');
+
+      expect(CertificateGeneratorService.generate(sampleCert).extension).toBe('pdf');
+      sampleCert.credentialSnapshot.studentName = 'সাব্বির';
+      const bangla = CertificateGeneratorService.generate(sampleCert);
+      expect(bangla.extension).toBe('svg');
+      expect(bangla.body.toString('utf-8')).toContain('সাব্বির');
     });
   });
 });

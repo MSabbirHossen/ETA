@@ -71,7 +71,7 @@ export const adminAnalyticsQuerySchema = analyticsDateRangeSchema.and(
 export const reportFilterSchema = analyticsDateRangeSchema.and(
   z.object({
     reportType: z.nativeEnum(ReportType, {
-      errorMap: () => ({ message: 'Invalid or unsupported report type' }),
+      error: 'Invalid or unsupported report type',
     }),
     courseId: z.string().trim().optional(),
     batchId: z.string().trim().optional(),

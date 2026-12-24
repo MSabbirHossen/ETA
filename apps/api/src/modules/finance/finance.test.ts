@@ -227,6 +227,7 @@ vi.mock('../academic/batch.model', () => ({
 vi.mock('../academic/enrollment.model', () => ({
   Enrollment: {
     find: vi.fn(),
+    findOne: vi.fn(() => ({ select: () => ({ lean: async () => null }) })),
     findById: vi.fn(),
     findByIdAndUpdate: vi.fn(),
   },
@@ -621,12 +622,12 @@ describe('Phase 10 Finance & Fee Management Module', () => {
         }),
       });
 
-      const receipt = await FinanceService.getReceiptByPaymentId(payId);
+      const receipt = await FinanceService.getReceiptByPaymentId(payId, studentId, UserRole.STUDENT);
       expect(receipt.receiptNumber).toBe('REC-2026-0001');
       expect(receipt.studentName).toBe('Bob Student');
       expect(receipt.amountMinor).toBe(15000);
 
-      const pdf = await FinanceService.getReceiptPDF(payId);
+      const pdf = await FinanceService.getReceiptPDF(payId, studentId, UserRole.STUDENT);
       expect(Buffer.isBuffer(pdf)).toBe(true);
       expect(pdf.toString('utf-8', 0, 8)).toContain('%PDF-1.4');
     });
@@ -647,7 +648,7 @@ describe('Phase 10 Finance & Fee Management Module', () => {
 
       await expect(
         FinanceService.getInvoiceById(invId, studentId, UserRole.STUDENT)
-      ).rejects.toThrow('Students can only view their own invoices');
+      ).rejects.toThrow("not authorized to view this student's records");
     });
 
     it('allows active verified guardian to access linked child invoice', async () => {

@@ -30,6 +30,7 @@ import { MessagingAuthorizationService } from './messaging-authorization.service
 import { User } from '../users/user.model';
 import { NotificationDispatcher } from '../communication/notification-dispatcher';
 import { toValidObjectId } from '@eta/utils';
+import { containsText } from '../../common/text.js';
 
 export class MessagingService {
   /**
@@ -83,8 +84,8 @@ export class MessagingService {
     }
     if (query.search) {
       filter.$or = [
-        { subject: { $regex: query.search, $options: 'i' } },
-        { 'lastMessage.bodyPreview': { $regex: query.search, $options: 'i' } },
+        { subject: containsText(query.search) },
+        { 'lastMessage.bodyPreview': containsText(query.search) },
       ];
     }
 
@@ -167,7 +168,7 @@ export class MessagingService {
   ): Promise<{ conversation: IConversation; initialMessage: IMessage }> {
     if (!getEnv().FEATURE_PRIVATE_FILE_UPLOADS && dto.attachments && dto.attachments.length > 0) {
       throw new PrivateFileUploadsDisabledError(
-        'Message file attachments are disabled during the controlled beta phase.'
+        'File uploads are not available yet.'
       );
     }
 
@@ -344,7 +345,7 @@ export class MessagingService {
   ): Promise<IMessage> {
     if (!getEnv().FEATURE_PRIVATE_FILE_UPLOADS && dto.attachments && dto.attachments.length > 0) {
       throw new PrivateFileUploadsDisabledError(
-        'Message file attachments are disabled during the controlled beta phase.'
+        'File uploads are not available yet.'
       );
     }
 

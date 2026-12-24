@@ -46,11 +46,7 @@ export function ServiceWorkerRegister() {
 
     // In local development, unregister any active service worker and purge caches
     // so Turbopack hot module reload never serves stale chunks.
-    if (
-      process.env.NODE_ENV === 'development' ||
-      window.location.hostname === 'localhost' ||
-      window.location.hostname === '127.0.0.1'
-    ) {
+    if (process.env.NODE_ENV === 'development') {
       navigator.serviceWorker.getRegistrations().then((registrations) => {
         for (const reg of registrations) {
           reg.unregister();
@@ -146,7 +142,7 @@ export function ServiceWorkerRegister() {
         <aside
           role="status"
           aria-live="polite"
-          className="fixed bottom-4 left-4 z-50 flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-amber-500/90 text-slate-950 font-semibold text-xs shadow-2xl backdrop-blur-md border border-amber-300 animate-in fade-in slide-in-from-bottom-2 duration-300"
+          className="fixed bottom-4 left-4 z-50 flex items-center gap-2.5 px-4 py-2.5 rounded-lg bg-warn-soft text-ink font-semibold text-xs shadow-xl border border-warn-line"
         >
           <WifiOff className="w-4 h-4" />
           <span>{t('offline.title')}</span>
@@ -158,15 +154,15 @@ export function ServiceWorkerRegister() {
         <aside
           role="status"
           aria-live="polite"
-          className="fixed bottom-4 right-4 z-50 flex items-center gap-3 p-3.5 rounded-xl bg-slate-900/95 text-white text-xs shadow-2xl border border-blue-500/30 backdrop-blur-md animate-in fade-in slide-in-from-bottom-2 duration-300"
+          className="fixed bottom-4 right-4 z-50 flex items-center gap-3 p-3.5 rounded-lg bg-surface text-ink text-xs shadow-xl border border-accent-line"
         >
           <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-blue-400 animate-ping" />
+            <span className="w-2 h-2 rounded-full bg-brand " />
             <span className="font-medium">{t('pwa.updateAvailable')}</span>
           </div>
           <button
             onClick={handleApplyUpdate}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold transition-all cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand hover:bg-brand-hover text-white font-semibold transition-all cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>{t('pwa.refreshToUpdate')}</span>
@@ -179,19 +175,19 @@ export function ServiceWorkerRegister() {
         <aside
           role="status"
           aria-live="polite"
-          className="fixed bottom-16 right-4 z-40 flex items-center gap-3 p-3.5 rounded-xl bg-[#09152b]/95 text-white text-xs shadow-2xl border border-white/10 backdrop-blur-md"
+          className="fixed bottom-16 right-4 z-40 flex items-center gap-3 p-3.5 rounded-lg bg-canvas text-ink text-xs border border-line"
         >
-          <span className="text-slate-300">{t('pwa.installPrompt')}</span>
+          <span className="text-ink-2">{t('pwa.installPrompt')}</span>
           <button
             onClick={handleInstallClick}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-semibold shadow-md transition-all cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand text-white font-semibold transition-all cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             <span>{t('pwa.installButton')}</span>
           </button>
           <button
             onClick={() => setShowInstallBanner(false)}
-            className="p-1 rounded-lg text-slate-400 hover:text-white"
+            className="p-1 rounded-lg text-ink-3 hover:text-ink"
             aria-label={t('pwa.dismiss')}
           >
             <X className="w-3.5 h-3.5" />

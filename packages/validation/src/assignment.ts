@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { toUpdateSchema } from './common';
 import {
   AssignmentStatus,
   SubmissionType,
@@ -52,7 +53,7 @@ export const createAssignmentSchema = assignmentBaseSchema.refine(
   },
 );
 
-export const updateAssignmentSchema = assignmentBaseSchema.partial().refine(
+export const updateAssignmentSchema = toUpdateSchema(assignmentBaseSchema).refine(
   (data) => {
     if (data.publishDate && data.dueDate) {
       if (new Date(data.dueDate).getTime() < new Date(data.publishDate).getTime()) {

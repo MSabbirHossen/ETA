@@ -39,7 +39,14 @@ import {
   ForbiddenError,
   PrivateFileUploadsDisabledError,
 } from '../../common/errors.js';
+import { withStudentNames } from '../../common/people.js';
 import { getEnv } from '../../config/env.js';
+import { resolveAcademicAccess, scopedIdFilter } from '../../common/academic-access.js';
+
+/** Private notes are for the teaching staff only */
+function toStudentSubmission(doc: Parameters<typeof toIAssignmentSubmission>[0]): IAssignmentSubmission {
+  return { ...toIAssignmentSubmission(doc), privateNotes: undefined };
+}
 
 export class AssignmentService {
   // ----------------------------------------------------
@@ -217,37 +224,26 @@ export class AssignmentService {
   ): Promise<IAssignment[]> {
     const filter: Record<string, any> = {};
 
-    const isStudent = activeRole === UserRole.STUDENT;
-    const isTeacher = activeRole === UserRole.TEACHER;
-    const isAdmin = activeRole === UserRole.ADMIN || activeRole === UserRole.SUPER_ADMIN;
+    if (query.courseId && mongoose.Types.ObjectId.isValid(query.courseId)) {
+      filter.courseId = new mongoose.Types.ObjectId(query.courseId);
+    }
+    if (query.subjectId && mongoose.Types.ObjectId.isValid(query.subjectId)) {
+      filter.subjectId = new mongoose.Types.ObjectId(query.subjectId);
+    }
 
-    if (isStudent && user) {
-      // Find all active batch enrollments for student (IDOR protection)
-      const enrollments = await Enrollment.find({
-        studentId: new mongoose.Types.ObjectId(user._id),
-        status: EnrollmentStatus.ACTIVE,
-      }).select('batchId');
+    const access = await resolveAcademicAccess(user?._id?.toString(), activeRole);
+    if (!access.unrestricted) {
+      filter.batchId = scopedIdFilter(query.batchId, access.batchIds);
+    } else if (query.batchId && mongoose.Types.ObjectId.isValid(query.batchId)) {
+      filter.batchId = new mongoose.Types.ObjectId(query.batchId);
+    }
 
-      const enrolledBatchIds = enrollments.map((e) => e.batchId);
-      filter.batchId = { $in: enrolledBatchIds };
+    if (access.unrestricted || activeRole === UserRole.TEACHER) {
+      if (query.status) filter.status = query.status;
+    } else {
+      // Learners and guardians only see coursework that has been released
       filter.status = { $in: [AssignmentStatus.PUBLISHED, AssignmentStatus.CLOSED] };
       filter.publishDate = { $lte: new Date() };
-    } else {
-      if (query.batchId && mongoose.Types.ObjectId.isValid(query.batchId)) {
-        filter.batchId = new mongoose.Types.ObjectId(query.batchId);
-      }
-      if (query.courseId && mongoose.Types.ObjectId.isValid(query.courseId)) {
-        filter.courseId = new mongoose.Types.ObjectId(query.courseId);
-      }
-      if (query.subjectId && mongoose.Types.ObjectId.isValid(query.subjectId)) {
-        filter.subjectId = new mongoose.Types.ObjectId(query.subjectId);
-      }
-      if (query.status) {
-        filter.status = query.status;
-      }
-      if (isTeacher && user && !query.batchId && !query.courseId) {
-        filter.teacherId = new mongoose.Types.ObjectId(user._id);
-      }
     }
 
     const docs = await Assignment.find(filter).sort({ dueDate: 1, createdAt: -1 });
@@ -268,14 +264,16 @@ export class AssignmentService {
       throw new NotFoundError('Assignment not found.');
     }
 
-    const isStudent = activeRole === UserRole.STUDENT;
-    if (isStudent && user) {
-      if (doc.status !== AssignmentStatus.PUBLISHED && doc.status !== AssignmentStatus.CLOSED) {
-        throw new NotFoundError('Assignment not found or not published.');
+    const access = await resolveAcademicAccess(user?._id?.toString(), activeRole);
+    if (!access.unrestricted) {
+      const isReleased =
+        [AssignmentStatus.PUBLISHED, AssignmentStatus.CLOSED].includes(doc.status) &&
+        doc.publishDate.getTime() <= Date.now();
+      if (activeRole !== UserRole.TEACHER && !isReleased) {
+        throw new NotFoundError('Assignment');
       }
-      const isEnrolled = await this.verifyStudentEnrollment(user._id, doc.batchId.toString());
-      if (!isEnrolled) {
-        throw new ForbiddenError('You are not enrolled in the cohort assigned to this coursework.');
+      if (!access.batchIds.includes(doc.batchId.toString())) {
+        throw new ForbiddenError('You are not enrolled in the batch assigned to this coursework.');
       }
     }
 
@@ -448,12 +446,12 @@ export class AssignmentService {
     if (!getEnv().FEATURE_PRIVATE_FILE_UPLOADS) {
       if (dto.attachments && dto.attachments.length > 0) {
         throw new PrivateFileUploadsDisabledError(
-          'Assignment file attachments are disabled during the controlled beta phase.'
+          'File uploads are not available yet. Write your answer or add a link.'
         );
       }
       if (assignment.submissionType === SubmissionType.FILE) {
         throw new PrivateFileUploadsDisabledError(
-          'File-based assignment submissions are disabled during the controlled beta phase. Please submit text or project links where permitted.'
+          'File uploads are not available yet. Ask your teacher to accept text or a link.'
         );
       }
       if (dto.url && dto.url.trim()) {
@@ -464,7 +462,7 @@ export class AssignmentService {
           urlStr.startsWith('blob:')
         ) {
           throw new PrivateFileUploadsDisabledError(
-            'Direct file download links are not permitted as assignment submissions during beta. Use ordinary repository/project references or text submissions.'
+            'Links straight to a file are not accepted. Link to the page or project instead.'
           );
         }
       }
@@ -481,6 +479,9 @@ export class AssignmentService {
     if (assignment.submissionType === SubmissionType.URL && !dto.url?.trim()) {
       throw new ValidationError('Project URL is required for this assignment.');
     }
+    if (!dto.textContent?.trim() && !dto.url?.trim() && !dto.attachments?.length) {
+      throw new ValidationError('Write an answer or add a link before you submit.');
+    }
 
     const doc = new AssignmentSubmission({
       assignmentId: new mongoose.Types.ObjectId(assignmentId),
@@ -496,7 +497,7 @@ export class AssignmentService {
     });
 
     await doc.save();
-    return toIAssignmentSubmission(doc);
+    return toStudentSubmission(doc);
   }
 
   static async getMySubmissions(
@@ -512,7 +513,15 @@ export class AssignmentService {
       studentId: new mongoose.Types.ObjectId(studentId),
     }).sort({ attemptNumber: -1 });
 
-    return docs.map(toIAssignmentSubmission);
+    return docs.map(toStudentSubmission);
+  }
+
+  /** Every submission the student has made, newest first */
+  static async listStudentSubmissions(studentId: string): Promise<IAssignmentSubmission[]> {
+    const docs = await AssignmentSubmission.find({
+      studentId: new mongoose.Types.ObjectId(studentId),
+    }).sort({ submittedAt: -1 });
+    return docs.map(toStudentSubmission);
   }
 
   static async getAssignmentSubmissions(
@@ -535,7 +544,7 @@ export class AssignmentService {
       assignmentId: new mongoose.Types.ObjectId(assignmentId),
     }).sort({ submittedAt: -1 });
 
-    return docs.map(toIAssignmentSubmission);
+    return withStudentNames(docs.map(toIAssignmentSubmission), docs.map((doc) => doc.studentId));
   }
 
   static async getSubmissionById(
@@ -564,7 +573,7 @@ export class AssignmentService {
       }
     }
 
-    return toIAssignmentSubmission(submission);
+    return isStudent ? toStudentSubmission(submission) : toIAssignmentSubmission(submission);
   }
 
   static async reviewSubmission(
