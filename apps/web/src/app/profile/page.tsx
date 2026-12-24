@@ -1,562 +1,239 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from 'react';
-import { ProtectedRoute } from '../../components/auth/ProtectedRoute';
-import { Header } from '../../components/layout/Header';
-import { Footer } from '../../components/layout/Footer';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { UserRole, type IUser, type SupportedLanguage } from '@eta/types';
+import { Page } from '../../components/layout/Page';
+import { Dialog } from '../../components/ui/Dialog';
+import { Notice, type NoticeMessage } from '../../components/ui/Notice';
+import { PageHeading } from '../../components/ui/PageHeading';
+import { Status } from '../../components/ui/Status';
 import { useAuth } from '../../context/AuthContext';
-import {
-  User,
-  Phone,
-  Globe,
-  Clock,
-  Shield,
-  CheckCircle2,
-  AlertCircle,
-  Save,
-  Users,
-  UserPlus,
-  Mail,
-  Trash2,
-  HeartHandshake,
-} from 'lucide-react';
-import { useI18n, SupportedLocale } from '../../i18n';
-import type { SupportedLanguage } from '@eta/types';
+import { useI18n, type SupportedLocale } from '../../i18n';
+import type { SiteTranslations } from '../../i18n/dictionaries/site';
 import { apiClient } from '../../lib/api-client';
+import { label, ROLE_KEYS } from '../../lib/labels';
 
-interface IGuardianLinkEntry {
+const field = 'mt-1 w-full rounded-lg border border-line-strong bg-field px-3 py-2 text-base font-normal disabled:opacity-60';
+
+const RELATIONSHIPS: Array<{ value: string; name: keyof SiteTranslations }> = [
+  { value: 'MOTHER', name: 'mother' },
+  { value: 'FATHER', name: 'father' },
+  { value: 'PARENT', name: 'parent' },
+  { value: 'LEGAL_GUARDIAN', name: 'legalGuardian' },
+  { value: 'OTHER', name: 'relative' },
+];
+
+function timeZones(current: string) {
+  const all = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [];
+  return all.includes(current) ? all : [current, ...all];
+}
+
+function Details({ user }: { user: IUser }) {
+  const { t, setLocale } = useI18n();
+  const { activeRole, updateProfile, switchRole } = useAuth();
+  const [name, setName] = useState(user.name);
+  const [phone, setPhone] = useState(user.phone ?? '');
+  const [language, setLanguage] = useState<SupportedLanguage>(user.preferredLanguage ?? 'en');
+  const [timezone, setTimezone] = useState(user.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const [working, setWorking] = useState(false);
+  const [notice, setNotice] = useState<NoticeMessage | null>(null);
+
+  const run = async (action: () => Promise<void>) => {
+    setWorking(true);
+    setNotice(null);
+    try {
+      await action();
+    } catch (err) {
+      setNotice({ type: 'error', text: (err as Error).message });
+    }
+    setWorking(false);
+  };
+  const save = (event: FormEvent) => {
+    event.preventDefault();
+    void run(async () => {
+      await updateProfile({ name: name.trim(), phone: phone.trim() || null, preferredLanguage: language, timezone });
+      await setLocale(language as SupportedLocale);
+      setNotice({ type: 'success', text: t('site.savedDone') });
+    });
+  };
+
+  return (
+    <form onSubmit={save} className="grid max-w-3xl gap-5 sm:grid-cols-2">
+      {notice && <div className="sm:col-span-2"><Notice type={notice.type}>{notice.text}</Notice></div>}
+      <label className="block text-sm font-medium">
+        {t('site.fullName')}
+        <input required minLength={2} maxLength={100} dir="auto" autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} className={field} />
+      </label>
+      <label className="block text-sm font-medium">
+        {t('site.email')}
+        <input type="email" dir="ltr" disabled value={user.email} className={field} />
+      </label>
+      <label className="block text-sm font-medium">
+        {t('site.phone')}
+        <input type="tel" dir="ltr" autoComplete="tel" maxLength={30} value={phone} onChange={(event) => setPhone(event.target.value)} className={field} />
+      </label>
+      <label className="block text-sm font-medium">
+        {t('site.language')}
+        <select value={language} onChange={(event) => setLanguage(event.target.value as SupportedLanguage)} className={field}>
+          <option value="en" lang="en">English</option>
+          <option value="bn" lang="bn">বাংলা</option>
+          <option value="ar" lang="ar">العربية</option>
+        </select>
+      </label>
+      <label className="block text-sm font-medium">
+        {t('site.timeZone')}
+        <select dir="ltr" value={timezone} onChange={(event) => setTimezone(event.target.value)} className={field}>
+          {timeZones(timezone).map((zone) => <option key={zone} value={zone}>{zone.replace(/_/g, ' ')}</option>)}
+        </select>
+      </label>
+      {user.roles.length > 1 && (
+        <label className="block text-sm font-medium">
+          {t('site.yourRoles')}
+          <select value={activeRole} disabled={working} onChange={(event) => run(() => switchRole(event.target.value as UserRole))} className={field}>
+            {user.roles.map((role) => <option key={role} value={role}>{t(ROLE_KEYS[role])}</option>)}
+          </select>
+        </label>
+      )}
+      <div className="sm:col-span-2">
+        <button type="submit" disabled={working} className="btn-brand-primary rounded-lg px-5 py-2.5 disabled:opacity-50">{t('site.save')}</button>
+      </div>
+    </form>
+  );
+}
+
+interface GuardianLink {
   _id: string;
-  guardianId: {
-    _id: string;
-    name: string;
-    email: string;
-    phone?: string;
-  } | string;
+  guardianId: { name?: string; email?: string } | string | null;
   relationship: string;
   status: string;
   verified: boolean;
-  createdAt: string;
 }
 
-function ProfileContent() {
-  const { user, activeRole, permissions, switchRole, updateProfile } = useAuth();
-  const { t, setLocale } = useI18n();
+function Guardians({ studentId }: { studentId: string }) {
+  const { t } = useI18n();
+  const [links, setLinks] = useState<GuardianLink[]>([]);
+  const [email, setEmail] = useState('');
+  const [relationship, setRelationship] = useState('PARENT');
+  const [removing, setRemoving] = useState<GuardianLink | null>(null);
+  const [working, setWorking] = useState(false);
+  const [notice, setNotice] = useState<NoticeMessage | null>(null);
 
-  const [name, setName] = useState(user?.name || '');
-  const [phone, setPhone] = useState(user?.phone || '');
-  const [preferredLanguage, setPreferredLanguage] = useState<SupportedLanguage>(
-    user?.preferredLanguage || 'en',
-  );
-  const [timezone, setTimezone] = useState(user?.timezone || 'Asia/Riyadh');
-
-  const [isSaving, setIsSaving] = useState(false);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  // Guardian Linking State
-  const [guardianEmail, setGuardianEmail] = useState('');
-  const [guardianRelationship, setGuardianRelationship] = useState('PARENT');
-  const [guardianLinks, setGuardianLinks] = useState<IGuardianLinkEntry[]>([]);
-  const [loadingGuardians, setLoadingGuardians] = useState(false);
-  const [isLinkingGuardian, setIsLinkingGuardian] = useState(false);
-  const [guardianSuccess, setGuardianSuccess] = useState<string | null>(null);
-  const [guardianError, setGuardianError] = useState<string | null>(null);
-
-  const [prevUserId, setPrevUserId] = useState(user?._id);
-  if (user && user._id !== prevUserId) {
-    setPrevUserId(user._id);
-    setName(user.name);
-    setPhone(user.phone || '');
-    setPreferredLanguage(user.preferredLanguage || 'en');
-    setTimezone(user.timezone || 'Asia/Riyadh');
-  }
-
-  const fetchGuardianLinks = useCallback(async () => {
-    if (!user?._id) return;
-    setLoadingGuardians(true);
-    try {
-      const res = await apiClient.get<IGuardianLinkEntry[]>('/guardians/links');
-      setGuardianLinks(Array.isArray(res) ? res : []);
-    } catch {
-      setGuardianLinks([]);
-    } finally {
-      setLoadingGuardians(false);
-    }
-  }, [user?._id]);
-
+  const load = useCallback(() => apiClient.get<GuardianLink[]>('/guardians/links').then((list) => list ?? []), []);
   useEffect(() => {
-    void fetchGuardianLinks();
-  }, [fetchGuardianLinks]);
+    let active = true;
+    load()
+      .then((list) => active && setLinks(list))
+      .catch((err: Error) => active && setNotice({ type: 'error', text: err.message }));
+    return () => {
+      active = false;
+    };
+  }, [load]);
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsSaving(true);
-    setSuccessMessage(null);
-    setErrorMessage(null);
-
+  const run = async (action: () => Promise<void>) => {
+    setWorking(true);
+    setNotice(null);
     try {
-      await updateProfile({
-        name: name.trim(),
-        phone: phone ? phone.trim() : null,
-        preferredLanguage,
-        timezone,
-      });
-      await setLocale(preferredLanguage as SupportedLocale);
-      setSuccessMessage(t('auth.profileUpdatedSuccess'));
-      setTimeout(() => setSuccessMessage(null), 3000);
-    } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : 'Failed to update profile attributes.';
-      setErrorMessage(message);
-    } finally {
-      setIsSaving(false);
+      await action();
+      setLinks(await load());
+    } catch (err) {
+      setNotice({ type: 'error', text: (err as Error).message });
     }
+    setWorking(false);
   };
-
-  const handleAddGuardian = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!guardianEmail.trim() || !user) return;
-    setIsLinkingGuardian(true);
-    setGuardianSuccess(null);
-    setGuardianError(null);
-
-    try {
-      await apiClient.post('/guardians/links', {
-        guardianEmail: guardianEmail.trim().toLowerCase(),
-        studentId: user._id,
-        relationship: guardianRelationship,
-        isPrimary: guardianLinks.length === 0,
-        emergencyContact: true,
-      });
-      setGuardianSuccess(
-        `Guardian access successfully granted to ${guardianEmail.trim()}. When your guardian signs in with this email, they will have direct access to your academic portal.`,
-      );
-      setGuardianEmail('');
-      await fetchGuardianLinks();
-      setTimeout(() => setGuardianSuccess(null), 6000);
-    } catch (err: unknown) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Failed to link guardian. Please verify the email address.';
-      setGuardianError(msg);
-    } finally {
-      setIsLinkingGuardian(false);
-    }
+  const add = (event: FormEvent) => {
+    event.preventDefault();
+    void run(async () => {
+      await apiClient.post('/guardians/links', { guardianEmail: email.trim().toLowerCase(), studentId, relationship, isPrimary: links.length === 0 });
+      setEmail('');
+      setNotice({ type: 'success', text: t('site.guardianAdded') });
+    });
   };
-
-  const handleRevokeGuardian = async (linkId: string) => {
-    if (
-      !confirm(
-        'Are you sure you want to revoke platform access for this guardian? They will no longer be able to view your progress.',
-      )
-    ) {
-      return;
-    }
-    setGuardianSuccess(null);
-    setGuardianError(null);
-    try {
-      await apiClient.delete(`/guardians/links/${linkId}`);
-      setGuardianSuccess('Guardian access revoked successfully.');
-      await fetchGuardianLinks();
-      setTimeout(() => setGuardianSuccess(null), 4000);
-    } catch (err: unknown) {
-      const msg =
-        err instanceof Error ? err.message : 'Failed to revoke guardian access.';
-      setGuardianError(msg);
-    }
+  const nameOf = (link: GuardianLink) =>
+    (link.guardianId && typeof link.guardianId === 'object' && (link.guardianId.name || link.guardianId.email)) || t('site.guardians');
+  const relation = (value: string) => {
+    const known = RELATIONSHIPS.find((item) => item.value === value.toUpperCase());
+    return known ? t(`site.${known.name}`) : label(value);
   };
-
-  if (!user) return null;
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:px-8 space-y-8">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-white/10 pb-6">
-        <div>
-          <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-blue-600 dark:text-[#16C4FF]">
-            <User className="h-4 w-4" />
-            <span>Account & Identity</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white mt-1">
-            User Profile Settings
-          </h1>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <span className="rounded-full bg-emerald-100 dark:bg-emerald-500/10 border border-emerald-300 dark:border-emerald-500/30 px-3 py-1 text-xs font-mono font-medium text-emerald-800 dark:text-emerald-400">
-            Status: {user.status.toUpperCase()}
-          </span>
-        </div>
+    <section className="max-w-3xl space-y-4 border-t border-line pt-8">
+      <div>
+        <h2 className="text-lg font-semibold">{t('site.guardians')}</h2>
+        <p className="mt-1 text-sm text-ink-2">{t('site.guardiansText')}</p>
       </div>
-
-      {successMessage && (
-        <div className="flex items-center gap-3 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 p-4 text-xs text-emerald-700 dark:text-emerald-300 shadow-sm">
-          <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-          <span>{successMessage}</span>
-        </div>
-      )}
-
-      {errorMessage && (
-        <div className="flex items-center gap-3 rounded-xl bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 p-4 text-xs text-red-700 dark:text-red-300 shadow-sm">
-          <AlertCircle className="h-4 w-4 text-red-600 dark:text-red-400 shrink-0" />
-          <span>{errorMessage}</span>
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-        {/* Left Column: Roles & Identity Overview */}
-        <div className="lg:col-span-4 space-y-6">
-          <div className="bg-white dark:bg-[#08152B] rounded-2xl p-6 space-y-6 border border-slate-200 dark:border-white/10 shadow-sm">
-            <div className="flex items-center gap-4">
-              <div className="h-16 w-16 rounded-full bg-gradient-to-tr from-[#073C84] via-[#0B7CEB] to-[#16C4FF] flex items-center justify-center text-white font-bold text-xl shadow-lg">
-                {user.name.charAt(0).toUpperCase()}
-              </div>
-              <div>
-                <h3 className="font-bold text-slate-900 dark:text-white text-base">{user.name}</h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 font-mono break-all">{user.email}</p>
-              </div>
-            </div>
-
-            {/* Active Role Card */}
-            <div className="rounded-xl border border-blue-200 dark:border-[#16C4FF]/30 bg-blue-50/60 dark:bg-[#073C84]/20 p-4 space-y-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-blue-700 dark:text-[#16C4FF] block">
-                Active Operational Role
-              </span>
-              <div className="text-base font-bold font-mono text-slate-900 dark:text-white uppercase">
-                {activeRole}
-              </div>
-            </div>
-
-            {/* Role Switcher if Multi-Role */}
-            <div className="space-y-3">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                <Shield className="h-3.5 w-3.5 text-blue-600 dark:text-[#16C4FF]" />
-                Assigned Roles ({user.roles.length})
-              </span>
-              <div className="space-y-2">
-                {user.roles.map((role) => {
-                  const isActive = role === activeRole;
-                  return (
-                    <button
-                      key={role}
-                      onClick={() => switchRole(role)}
-                      disabled={isActive}
-                      className={`w-full flex items-center justify-between p-3 rounded-xl border text-xs font-mono uppercase transition-all ${
-                        isActive
-                          ? 'bg-blue-50 dark:bg-[#0A2244] border-blue-400 dark:border-[#16C4FF] text-blue-700 dark:text-white shadow-xs font-bold'
-                          : 'bg-slate-50 dark:bg-[#081324] border-slate-200 dark:border-white/5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-white/20'
-                      }`}
-                    >
-                      <span>{role}</span>
-                      {isActive ? (
-                        <span className="rounded bg-blue-100 dark:bg-[#16C4FF]/20 px-2 py-0.5 text-[10px] text-blue-700 dark:text-[#16C4FF] font-semibold">
-                          Active
-                        </span>
-                      ) : (
-                        <span className="text-[10px] text-slate-400 dark:text-slate-500 hover:text-blue-600 dark:hover:text-[#16C4FF]">
-                          Switch →
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Right Column: Editable Profile Details & Guardian Access */}
-        <div className="lg:col-span-8 space-y-8">
-          {/* Section 1: User Profile Form */}
-          <div className="bg-white dark:bg-[#08152B] rounded-2xl p-6 sm:p-8 space-y-6 border border-slate-200 dark:border-white/10 shadow-sm">
-            <h3 className="text-lg font-bold text-slate-900 dark:text-white border-b border-slate-200 dark:border-white/10 pb-4">
-              {t('auth.profileSettings')}
-            </h3>
-
-            <form onSubmit={handleSave} className="space-y-5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                    {t('auth.fullName')}
-                  </label>
-                  <div className="relative">
-                    <User className="absolute left-3.5 top-3.5 h-4 w-4 text-slate-400" />
-                    <input
-                      type="text"
-                      required
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-[#06101E] py-2.5 pl-10 pr-4 text-sm text-slate-900 dark:text-white focus:border-blue-500 dark:focus:border-[#16C4FF] focus:outline-none focus:ring-1 focus:ring-blue-500 dark:focus:ring-[#16C4FF]"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                    {t('auth.phone')}
-                  </label>
-                  <div className="relative">
-                    <Phone className="absolute left-3.5 top-3.5 h-4 w-4 text-slate-400" />
-                    <input
-                      type="tel"
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      placeholder="+966 50 000 0000"
-                      className="w-full rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-[#06101E] py-2.5 pl-10 pr-4 text-sm text-slate-900 dark:text-white focus:border-blue-500 dark:focus:border-[#16C4FF] focus:outline-none focus:ring-1 focus:ring-blue-500 dark:focus:ring-[#16C4FF]"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                    {t('auth.preferredLanguage')}
-                  </label>
-                  <div className="relative">
-                    <Globe className="absolute left-3.5 top-3.5 h-4 w-4 text-slate-400" />
-                    <select
-                      value={preferredLanguage}
-                      onChange={(e) =>
-                        setPreferredLanguage(e.target.value as SupportedLanguage)
-                      }
-                      className="w-full rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-[#06101E] py-2.5 pl-10 pr-4 text-sm text-slate-900 dark:text-white focus:border-blue-500 dark:focus:border-[#16C4FF] focus:outline-none focus:ring-1 focus:ring-blue-500 dark:focus:ring-[#16C4FF]"
-                    >
-                      <option value="en">English (English)</option>
-                      <option value="bn">Bangla (বাংলা)</option>
-                      <option value="ar">Arabic (العربية)</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                    {t('auth.timezone')}
-                  </label>
-                  <div className="relative">
-                    <Clock className="absolute left-3.5 top-3.5 h-4 w-4 text-slate-400" />
-                    <input
-                      type="text"
-                      value={timezone}
-                      onChange={(e) => setTimezone(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-[#06101E] py-2.5 pl-10 pr-4 text-sm text-slate-900 dark:text-white focus:border-blue-500 dark:focus:border-[#16C4FF] focus:outline-none focus:ring-1 focus:ring-blue-500 dark:focus:ring-[#16C4FF]"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="pt-3 flex justify-end">
-                <button
-                  type="submit"
-                  disabled={isSaving}
-                  className="btn-brand-primary py-2.5 px-6 rounded-xl text-xs font-semibold uppercase tracking-wider flex items-center gap-2 disabled:opacity-50 cursor-pointer shadow-sm"
-                >
-                  {isSaving ? (
-                    <span className="inline-flex items-center gap-2">
-                      <span className="h-3 w-3 rounded-full border-2 border-white border-t-transparent animate-spin" />
-                      {t('common.loading')}
-                    </span>
-                  ) : (
-                    <>
-                      <Save className="h-4 w-4" />
-                      {t('auth.saveChanges')}
-                    </>
-                  )}
+      {notice && <Notice type={notice.type}>{notice.text}</Notice>}
+      {links.length > 0 && (
+        <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
+          {links.map((link) => (
+            <li key={link._id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
+              <p>
+                <bdi className="block font-semibold">{nameOf(link)}</bdi>
+                <span className="text-sm text-ink-2">{relation(link.relationship)}</span>
+              </p>
+              <div className="flex items-center gap-3">
+                <Status value={link.verified ? 'verified' : 'pending'} text={link.verified ? t('site.verified') : t('site.waitingOffice')} />
+                <button type="button" onClick={() => setRemoving(link)} aria-label={`${t('site.remove')}: ${nameOf(link)}`} className="rounded-lg px-2 py-1.5 text-sm font-semibold text-bad hover:bg-bad-soft">
+                  {t('site.remove')}
                 </button>
               </div>
-            </form>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form onSubmit={add} className="grid gap-4 sm:grid-cols-[1fr_12rem_auto] sm:items-end">
+        <label className="block text-sm font-medium">
+          {t('site.guardianEmail')}
+          <input type="email" required dir="ltr" value={email} onChange={(event) => setEmail(event.target.value)} className={field} />
+        </label>
+        <label className="block text-sm font-medium">
+          {t('site.relationship')}
+          <select value={relationship} onChange={(event) => setRelationship(event.target.value)} className={field}>
+            {RELATIONSHIPS.map((item) => <option key={item.value} value={item.value}>{t(`site.${item.name}`)}</option>)}
+          </select>
+        </label>
+        <button type="submit" disabled={working} className="rounded-lg border border-line-strong px-4 py-2.5 font-semibold hover:bg-raised disabled:opacity-50">{t('site.addGuardian')}</button>
+      </form>
+      {removing && (
+        <Dialog title={t('site.removeGuardianTitle')} onClose={() => setRemoving(null)}>
+          <p>{t('site.removeGuardianText', { name: nameOf(removing) })}</p>
+          <div className="mt-5 flex justify-end gap-2">
+            <button type="button" onClick={() => setRemoving(null)} className="rounded-lg border border-line-strong px-4 py-2 text-sm font-semibold hover:bg-raised">{t('site.cancel')}</button>
+            <button
+              type="button"
+              disabled={working}
+              onClick={() =>
+                run(async () => {
+                  await apiClient.delete(`/guardians/links/${removing._id}`);
+                }).then(() => setRemoving(null))
+              }
+              className="rounded-lg bg-bad-solid px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+            >
+              {t('site.remove')}
+            </button>
           </div>
+        </Dialog>
+      )}
+    </section>
+  );
+}
 
-          {/* Section 2: Guardian Access & Linking */}
-          <div className="bg-white dark:bg-[#08152B] rounded-2xl p-6 sm:p-8 space-y-6 border border-slate-200 dark:border-white/10 shadow-sm">
-            <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-white/10 pb-4">
-              <div className="flex items-center gap-2">
-                <HeartHandshake className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
-                <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-                  Guardian & Parent Access
-                </h3>
-              </div>
-              <span className="rounded-full bg-blue-50 dark:bg-[#073C84]/40 border border-blue-200 dark:border-[#073C84] px-3 py-1 text-[11px] font-semibold text-blue-700 dark:text-[#16C4FF]">
-                {guardianLinks.length} Linked
-              </span>
-            </div>
-
-            {/* Guardian Feedback */}
-            {guardianSuccess && (
-              <div className="flex items-center gap-3 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 p-4 text-xs text-emerald-700 dark:text-emerald-300 shadow-sm">
-                <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span>{guardianSuccess}</span>
-              </div>
-            )}
-
-            {guardianError && (
-              <div className="flex items-center gap-3 rounded-xl bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 p-4 text-xs text-red-700 dark:text-red-300 shadow-sm">
-                <AlertCircle className="h-4 w-4 text-red-600 dark:text-red-400 shrink-0" />
-                <span>{guardianError}</span>
-              </div>
-            )}
-
-            {/* Add Guardian Email Form */}
-            <form onSubmit={handleAddGuardian} className="space-y-4 rounded-xl bg-slate-50 dark:bg-white/[0.03] p-4 sm:p-5 border border-slate-200 dark:border-white/10">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 block">
-                Link New Guardian
-              </span>
-
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 sm:gap-4 items-end">
-                <div className="sm:col-span-7 space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">
-                    Guardian Email Address <span className="text-rose-500">*</span>
-                  </label>
-                  <div className="relative">
-                    <Mail className="absolute left-3.5 top-3.5 h-4 w-4 text-slate-400" />
-                    <input
-                      type="email"
-                      required
-                      placeholder="parent@example.com"
-                      value={guardianEmail}
-                      onChange={(e) => setGuardianEmail(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-[#06101E] py-2.5 pl-10 pr-4 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-blue-500 dark:focus:border-[#16C4FF] focus:outline-none focus:ring-1 focus:ring-blue-500 dark:focus:ring-[#16C4FF]"
-                    />
-                  </div>
-                </div>
-
-                <div className="sm:col-span-5 space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">
-                    Relationship
-                  </label>
-                  <select
-                    value={guardianRelationship}
-                    onChange={(e) => setGuardianRelationship(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-[#06101E] py-2.5 px-3 text-sm text-slate-900 dark:text-white focus:border-blue-500 dark:focus:border-[#16C4FF] focus:outline-none focus:ring-1 focus:ring-blue-500 dark:focus:ring-[#16C4FF]"
-                  >
-                    <option value="PARENT">Parent / Legal Guardian</option>
-                    <option value="FATHER">Father</option>
-                    <option value="MOTHER">Mother</option>
-                    <option value="GUARDIAN">Legal Guardian</option>
-                    <option value="RELATIVE">Relative / Sibling</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="flex justify-end pt-2">
-                <button
-                  type="submit"
-                  disabled={isLinkingGuardian || !guardianEmail.trim()}
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 btn-brand-primary py-2.5 px-5 rounded-xl text-xs font-semibold uppercase tracking-wider disabled:opacity-50 cursor-pointer shadow-sm whitespace-nowrap"
-                >
-                  {isLinkingGuardian ? (
-                    <>
-                      <span className="h-3 w-3 rounded-full border-2 border-white border-t-transparent animate-spin" />
-                      <span>Granting...</span>
-                    </>
-                  ) : (
-                    <>
-                      <UserPlus className="h-4 w-4" />
-                      <span>Grant Guardian Access</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
-
-            {/* List of currently linked guardians */}
-            <div className="space-y-3 pt-2">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-2">
-                <Users className="h-4 w-4 text-blue-600 dark:text-[#16C4FF]" />
-                Authorized Guardians ({guardianLinks.length})
-              </h4>
-
-              {loadingGuardians ? (
-                <div className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
-                  <span className="inline-block h-4 w-4 rounded-full border-2 border-blue-500 border-t-transparent animate-spin mr-2" />
-                  Loading linked guardians...
-                </div>
-              ) : guardianLinks.length > 0 ? (
-                <div className="divide-y divide-slate-100 dark:divide-white/5 rounded-xl border border-slate-200 dark:border-white/10 overflow-hidden">
-                  {guardianLinks.map((link) => {
-                    const gUser =
-                      typeof link.guardianId === 'object' && link.guardianId !== null
-                        ? link.guardianId
-                        : null;
-                    const displayName = gUser?.name || 'Guardian';
-                    const displayEmail = gUser?.email || 'Registered by student';
-
-                    return (
-                      <div
-                        key={link._id}
-                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-white dark:bg-white/[0.02] hover:bg-slate-50/70 dark:hover:bg-white/[0.04] transition"
-                      >
-                        <div className="flex items-center gap-3">
-                          <div className="h-10 w-10 rounded-full bg-emerald-100 dark:bg-emerald-500/20 border border-emerald-300 dark:border-emerald-500/30 flex items-center justify-center text-emerald-800 dark:text-emerald-300 font-bold text-sm">
-                            {displayName.charAt(0).toUpperCase()}
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="text-sm font-bold text-slate-900 dark:text-white">
-                                {displayName}
-                              </span>
-                              <span className="rounded-md bg-blue-50 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-900/50 px-2 py-0.5 text-[10px] font-semibold uppercase">
-                                {link.relationship || 'GUARDIAN'}
-                              </span>
-                              <span
-                                className={`rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase border ${
-                                  link.status === 'ACTIVE'
-                                    ? 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800'
-                                    : 'bg-amber-50 dark:bg-amber-950/70 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-800'
-                                }`}
-                              >
-                                {link.status}
-                              </span>
-                            </div>
-                            <p className="text-xs text-slate-500 dark:text-slate-400 font-mono mt-0.5">
-                              {displayEmail}
-                              {gUser?.phone ? ` • ${gUser.phone}` : ''}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-3 self-end sm:self-auto">
-                          <button
-                            type="button"
-                            onClick={() => handleRevokeGuardian(link._id)}
-                            title="Revoke access"
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 border border-rose-200 dark:border-rose-900/40 transition cursor-pointer"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                            <span>Revoke Access</span>
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="text-center py-8 rounded-xl border border-dashed border-slate-200 dark:border-white/10 bg-slate-50/50 dark:bg-white/[0.01] p-6 space-y-2">
-                  <Users className="h-8 w-8 text-slate-400 mx-auto" />
-                  <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-                    No Guardians Linked Yet
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+function Profile() {
+  const { t } = useI18n();
+  const { user, activeRole } = useAuth();
+  if (!user) return null;
+  return (
+    <>
+      <PageHeading title={t('site.profile')} description={t('site.profileText')} />
+      <Details key={user._id} user={user} />
+      {activeRole === UserRole.STUDENT && <Guardians studentId={user._id} />}
+    </>
   );
 }
 
 export default function ProfilePage() {
   return (
-    <ProtectedRoute>
-      <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-[#060E1A] text-slate-900 dark:text-slate-100 transition-colors">
-        <Header />
-        <main className="flex-1">
-          <ProfileContent />
-        </main>
-        <Footer />
-      </div>
-    </ProtectedRoute>
+    <Page roles={Object.values(UserRole)}>
+      <Profile />
+    </Page>
   );
 }

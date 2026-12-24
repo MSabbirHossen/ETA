@@ -1,576 +1,368 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { useParams } from 'next/navigation';
-import { ProtectedRoute } from '../../../../../components/auth/ProtectedRoute';
-import { ETALoader } from '../../../../../components/brand/ETALoader';
+import { use, useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   UserRole,
-  type ISafeAssessmentAttemptView,
+  type IAssessment,
   type IAssessmentAttempt,
+  type ISafeAssessmentAttemptView,
   type ISafeQuestion,
 } from '@eta/types';
-import {
-  Clock,
-  AlertCircle,
-  CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
-  Send,
-  ArrowLeft,
-} from 'lucide-react';
-import Link from 'next/link';
+import { ProtectedRoute } from '../../../../../components/auth/ProtectedRoute';
+import { ETALoader } from '../../../../../components/brand/ETALoader';
+import { MessageScreen, primaryAction, secondaryAction } from '../../../../../components/layout/MessageScreen';
+import { Dialog } from '../../../../../components/ui/Dialog';
+import { Notice } from '../../../../../components/ui/Notice';
+import { useI18n } from '../../../../../i18n';
 import { apiClient } from '../../../../../lib/api-client';
 
-export default function StudentTakeAssessmentPage() {
-  const params = useParams();
-  const assessmentId = params.id as string;
+interface Answer {
+  selectedOptionId?: string;
+  selectedOptionIds?: string[];
+  booleanAnswer?: boolean;
+  textAnswer?: string;
+}
 
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+const isAnswered = (answer?: Answer) =>
+  Boolean(answer && (answer.selectedOptionId || answer.selectedOptionIds?.length || answer.booleanAnswer !== undefined || answer.textAnswer?.trim()));
 
-  // Attempt Data
-  const [attemptView, setAttemptView] = useState<ISafeAssessmentAttemptView | null>(null);
-  const [activeQuestionIndex, setActiveQuestionIndex] = useState(0);
+function clock(seconds: number) {
+  const parts = [Math.floor(seconds / 60) % 60, seconds % 60].map((part) => String(part).padStart(2, '0'));
+  const hours = Math.floor(seconds / 3600);
+  return hours ? `${hours}:${parts.join(':')}` : parts.join(':');
+}
 
-  // Answers State: map of questionId -> { selectedOptionId, booleanAnswer, textAnswer }
-  const [answers, setAnswers] = useState<
-    Record<
-      string,
-      {
-        selectedOptionId?: string;
-        booleanAnswer?: boolean;
-        textAnswer?: string;
-      }
-    >
-  >({});
+function QuestionInput({ question, answer, onChange }: { question: ISafeQuestion; answer: Answer; onChange: (answer: Answer) => void }) {
+  const { t } = useI18n();
+  const choice = 'flex cursor-pointer items-start gap-3 rounded-lg border border-line-strong p-4 hover:bg-raised has-checked:border-accent has-checked:bg-brand-soft';
+  const mark = 'mt-1 h-4 w-4 shrink-0 accent-[var(--color-accent)]';
 
-  // Autosave status
-  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('saved');
+  if (question.type === 'SHORT_ANSWER' || question.type === 'ESSAY') {
+    return (
+      <textarea
+        rows={question.type === 'ESSAY' ? 10 : 3}
+        dir="auto"
+        aria-label={t('site.yourAnswer')}
+        value={answer.textAnswer ?? ''}
+        onChange={(event) => onChange({ textAnswer: event.target.value })}
+        className="w-full rounded-lg border border-line-strong bg-field p-4 text-base"
+      />
+    );
+  }
 
-  // Server-authoritative countdown timer
-  const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const several = question.type === 'MULTIPLE_SELECT';
+  const options =
+    question.type === 'TRUE_FALSE'
+      ? [
+          { id: 'true', text: t('site.trueWord') },
+          { id: 'false', text: t('site.falseWord') },
+        ]
+      : (question.options ?? []);
+  const picked =
+    question.type === 'TRUE_FALSE'
+      ? answer.booleanAnswer === undefined ? [] : [String(answer.booleanAnswer)]
+      : several
+        ? (answer.selectedOptionIds ?? [])
+        : answer.selectedOptionId ? [answer.selectedOptionId] : [];
 
-  // Final submission state
-  const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [completedAttempt, setCompletedAttempt] = useState<IAssessmentAttempt | null>(null);
-
-  const handleAutoSubmit = useCallback(async () => {
-    if (submitting || completedAttempt || !attemptView) return;
-    try {
-      setSubmitting(true);
-      const res = await apiClient.post<IAssessmentAttempt>(
-        `/assessments/attempts/${attemptView.attempt.id}/submit`
-      );
-      if (res) {
-        setCompletedAttempt(res);
-      }
-    } catch (err: unknown) {
-      console.error('Auto-submit completed or already handled', err);
-    } finally {
-      setSubmitting(false);
-    }
-  }, [submitting, completedAttempt, attemptView]);
-
-  // Start or resume attempt
-  useEffect(() => {
-    let isMounted = true;
-    const init = async () => {
-      try {
-        const res = await apiClient.post<ISafeAssessmentAttemptView>(
-          `/assessments/${assessmentId}/attempts/start`
-        );
-
-        if (isMounted && res) {
-          setAttemptView(res);
-
-          // Preload any existing answers
-          const loadedAnswers: Record<string, { selectedOptionId?: string; booleanAnswer?: boolean; textAnswer?: string }> = {};
-          res.attempt.answers.forEach((ans) => {
-            loadedAnswers[ans.questionId] = {
-              selectedOptionId: ans.selectedOptionId,
-              booleanAnswer: ans.booleanAnswer,
-              textAnswer: ans.textAnswer,
-            };
-          });
-          setAnswers(loadedAnswers);
-
-          // Compute remaining seconds from server expiresAt
-          const expiresAtMs = new Date(res.attempt.expiresAt).getTime();
-          const diffSeconds = Math.max(0, Math.floor((expiresAtMs - Date.now()) / 1000));
-          setRemainingSeconds(diffSeconds);
-          setLoading(false);
-        }
-      } catch (err: unknown) {
-        if (isMounted) {
-          const e = err as { message?: string };
-          setError(e.message || 'Failed to start or resume assessment');
-          setLoading(false);
-        }
-      }
-    };
-    void init();
-    return () => {
-      isMounted = false;
-    };
-  }, [assessmentId]);
-
-  // Countdown timer effect
-  useEffect(() => {
-    if (remainingSeconds === null || completedAttempt) return;
-
-    if (remainingSeconds <= 0) {
-      // Time expired: auto-submit!
-      const timer = setTimeout(() => {
-        void handleAutoSubmit();
-      }, 0);
-      return () => clearTimeout(timer);
-    }
-
-    timerRef.current = setInterval(() => {
-      setRemainingSeconds((prev) => {
-        if (prev === null || prev <= 1) {
-          if (timerRef.current) clearInterval(timerRef.current);
-          setTimeout(() => {
-            void handleAutoSubmit();
-          }, 0);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-    };
-  }, [remainingSeconds, completedAttempt, handleAutoSubmit]);
-
-  const handleManualSubmit = async () => {
-    if (submitting || !attemptView) return;
-    try {
-      setSubmitting(true);
-      setError(null);
-      const res = await apiClient.post<IAssessmentAttempt>(
-        `/assessments/attempts/${attemptView.attempt.id}/submit`
-      );
-      if (res) {
-        setCompletedAttempt(res);
-        setShowSubmitConfirm(false);
-      }
-    } catch (err: unknown) {
-      const e = err as { message?: string };
-      setError(e.message || 'Failed to submit assessment');
-    } finally {
-      setSubmitting(false);
-    }
+  const pick = (id: string, checked: boolean) => {
+    if (question.type === 'TRUE_FALSE') onChange({ booleanAnswer: id === 'true' });
+    else if (several) onChange({ selectedOptionIds: checked ? [...picked, id] : picked.filter((item) => item !== id) });
+    else onChange({ selectedOptionId: id });
   };
-
-  const saveCurrentAnswer = async (
-    qId: string,
-    answerPayload: { selectedOptionId?: string; booleanAnswer?: boolean; textAnswer?: string }
-  ) => {
-    if (!attemptView || completedAttempt) return;
-    try {
-      setSaveStatus('saving');
-      const res = await apiClient.post<{ savedCount: number; expiresAt: string }>(
-        `/assessments/attempts/${attemptView.attempt.id}/answers`,
-        {
-          answers: [
-            {
-              questionId: qId,
-              ...answerPayload,
-            },
-          ],
-        }
-      );
-      if (res) {
-        setSaveStatus('saved');
-      }
-    } catch (err) {
-      console.error('Autosave error', err);
-      setSaveStatus('error');
-    }
-  };
-
-  const handleSelectOption = (qId: string, optId: string) => {
-    const updated = {
-      ...answers,
-      [qId]: { ...answers[qId], selectedOptionId: optId },
-    };
-    setAnswers(updated);
-    saveCurrentAnswer(qId, { selectedOptionId: optId });
-  };
-
-  const handleSelectBoolean = (qId: string, val: boolean) => {
-    const updated = {
-      ...answers,
-      [qId]: { ...answers[qId], booleanAnswer: val },
-    };
-    setAnswers(updated);
-    saveCurrentAnswer(qId, { booleanAnswer: val });
-  };
-
-  const handleTextChange = (qId: string, text: string) => {
-    setAnswers((prev) => ({
-      ...prev,
-      [qId]: { ...prev[qId], textAnswer: text },
-    }));
-  };
-
-  const handleTextBlur = (qId: string) => {
-    if (answers[qId]?.textAnswer !== undefined) {
-      saveCurrentAnswer(qId, { textAnswer: answers[qId].textAnswer });
-    }
-  };
-
-  // Format timer MM:SS
-  const formatTimer = (seconds: number) => {
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-  };
-
-  const questions: ISafeQuestion[] = attemptView?.questions || [];
-  const currentQuestion = questions[activeQuestionIndex];
 
   return (
-    <ProtectedRoute allowedRoles={[UserRole.STUDENT]}>
-      <div className="min-h-screen flex flex-col bg-slate-900 text-slate-100 font-sans selection:bg-blue-600 selection:text-white">
-        {/* Distraction-Free Exam Topbar */}
-        <header className="sticky top-0 z-40 bg-slate-950/80 backdrop-blur-md border-b border-slate-800 px-4 sm:px-6 py-3 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Link
-              href="/student/quizzes"
-              className="text-xs text-slate-400 hover:text-slate-200 transition flex items-center gap-1"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              <span>Back</span>
-            </Link>
-            <div className="h-4 w-px bg-slate-800" />
-            <h2 className="text-sm font-bold text-slate-100 truncate max-w-xs sm:max-w-md">
-              {attemptView?.assessment.title || 'Assessment'}
-            </h2>
-          </div>
+    <div className="space-y-2.5">
+      {several && <p className="text-sm text-ink-2">{t('site.chooseAll')}</p>}
+      {options.map((option) => (
+        <label key={option.id} className={choice}>
+          <input
+            type={several ? 'checkbox' : 'radio'}
+            name={question.id}
+            checked={picked.includes(option.id)}
+            onChange={(event) => pick(option.id, event.target.checked)}
+            className={mark}
+          />
+          <span dir="auto" className="min-w-0 flex-1">{option.text}</span>
+        </label>
+      ))}
+    </div>
+  );
+}
 
-          <div className="flex items-center gap-4">
-            {/* Autosave status indicator */}
-            {!completedAttempt && (
-              <span className="text-xs text-slate-400 hidden sm:inline-flex items-center gap-1.5">
-                {saveStatus === 'saving' && (
-                  <>
-                    <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-                    <span>Saving...</span>
-                  </>
-                )}
-                {saveStatus === 'saved' && (
-                  <>
-                    <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                    <span>Saved</span>
-                  </>
-                )}
-                {saveStatus === 'error' && (
-                  <>
-                    <span className="w-2 h-2 rounded-full bg-rose-500" />
-                    <span className="text-rose-400">Save failed</span>
-                  </>
-                )}
+function Taking({ view, onDone }: { view: ISafeAssessmentAttemptView; onDone: (attempt: IAssessmentAttempt | null) => void }) {
+  const { t } = useI18n();
+  const { attempt, assessment, questions } = view;
+  const [answers, setAnswers] = useState<Record<string, Answer>>(() =>
+    Object.fromEntries(attempt.answers.map(({ questionId, selectedOptionId, selectedOptionIds, booleanAnswer, textAnswer }) => [
+      questionId,
+      { selectedOptionId, selectedOptionIds, booleanAnswer, textAnswer },
+    ])),
+  );
+  const [current, setCurrent] = useState(0);
+  const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
+  const [confirming, setConfirming] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+
+  // Answers that the server does not have yet
+  const unsaved = useRef(new Map<string, Answer>());
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const finished = useRef(false);
+
+  const save = useCallback(async () => {
+    clearTimeout(timer.current);
+    const batch = [...unsaved.current];
+    if (batch.length === 0) return;
+    setSaveState('saving');
+    try {
+      await apiClient.post(`/assessments/attempts/${attempt.id}/answers`, {
+        answers: batch.map(([questionId, answer]) => ({ questionId, ...answer })),
+      });
+      // Keep anything that changed while the request was on its way
+      for (const [id, answer] of batch) if (unsaved.current.get(id) === answer) unsaved.current.delete(id);
+      setSaveState(unsaved.current.size ? 'saving' : 'saved');
+    } catch (err) {
+      setSaveState('error');
+      throw err;
+    }
+  }, [attempt.id]);
+
+  const change = (question: ISafeQuestion, answer: Answer) => {
+    setAnswers((all) => ({ ...all, [question.id]: answer }));
+    unsaved.current.set(question.id, answer);
+    setSaveState('saving');
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => save().catch(() => undefined), answer.textAnswer === undefined ? 0 : 800);
+  };
+
+  const submit = useCallback(async (timeUp: boolean) => {
+    if (finished.current) return;
+    finished.current = true;
+    setSubmitting(true);
+    setError(null);
+    try {
+      // When the time is up the server may refuse late answers, but the attempt must still be closed
+      await save().catch((err) => {
+        if (!timeUp) throw err;
+      });
+      onDone(await apiClient.post<IAssessmentAttempt>(`/assessments/attempts/${attempt.id}/submit`));
+    } catch (err) {
+      if (timeUp) {
+        onDone(null);
+        return;
+      }
+      finished.current = false;
+      setSubmitting(false);
+      setConfirming(false);
+      setError((err as Error).message);
+    }
+  }, [attempt.id, onDone, save]);
+
+  useEffect(() => {
+    const ahead = view.serverTime ? Date.now() - new Date(view.serverTime).getTime() : 0;
+    const end = new Date(attempt.expiresAt).getTime() + ahead;
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+      setSecondsLeft(left);
+      if (left === 0) void submit(true);
+    };
+    const interval = setInterval(tick, 1000);
+    return () => clearInterval(interval);
+  }, [attempt.expiresAt, submit, view.serverTime]);
+
+  // Try again when a save failed, and warn before leaving with unsaved answers
+  useEffect(() => {
+    const retry = setInterval(() => {
+      if (unsaved.current.size && !finished.current) save().catch(() => undefined);
+    }, 10_000);
+    const warn = (event: BeforeUnloadEvent) => {
+      if (unsaved.current.size) event.preventDefault();
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => {
+      clearInterval(retry);
+      clearTimeout(timer.current);
+      window.removeEventListener('beforeunload', warn);
+    };
+  }, [save]);
+
+  const question = questions[current];
+  const answered = questions.filter((item) => isAnswered(answers[item.id])).length;
+  const secondary = 'rounded-lg border border-line-strong px-5 py-2.5 font-semibold hover:bg-raised disabled:opacity-40';
+
+  return (
+    <div className="flex min-h-screen flex-col bg-canvas text-ink">
+      <header className="sticky top-0 z-10 border-b border-line bg-surface">
+        <div className="mx-auto flex max-w-3xl items-center justify-between gap-4 px-4 py-3">
+          <h1 dir="auto" className="min-w-0 truncate font-semibold">{assessment.title}</h1>
+          <p className="flex shrink-0 items-center gap-4 text-sm">
+            <span className="text-ink-2 max-sm:hidden" aria-live="polite">
+              {saveState === 'saving' ? t('site.saving') : saveState === 'saved' ? t('site.saved') : ''}
+            </span>
+            {secondsLeft !== null && (
+              <span role="timer" aria-label={t('site.timeLeft')} className={`text-lg font-bold tabular-nums ${secondsLeft < 300 ? 'text-bad' : ''}`}>
+                {clock(secondsLeft)}
               </span>
             )}
+          </p>
+        </div>
+      </header>
 
-            {/* Server-authoritative Countdown Timer */}
-            {!completedAttempt && remainingSeconds !== null && (
-              <div
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border font-mono text-sm font-bold ${
-                  remainingSeconds < 300
-                    ? 'bg-rose-950/60 border-rose-800 text-rose-300 animate-pulse'
-                    : 'bg-slate-800/80 border-slate-700 text-blue-300'
-                }`}
-              >
-                <Clock className="h-4 w-4" />
-                <span>{formatTimer(remainingSeconds)}</span>
-              </div>
-            )}
+      <main id="content" className="mx-auto w-full max-w-3xl flex-1 space-y-6 px-4 py-6">
+        {saveState === 'error' && <Notice type="error">{t('site.notSaved')}</Notice>}
+        {error && <Notice type="error">{error}</Notice>}
+        <nav aria-label={t('site.questionCount', { count: questions.length })} className="flex flex-wrap gap-1.5">
+          {questions.map((item, index) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setCurrent(index)}
+              aria-current={index === current ? 'step' : undefined}
+              aria-label={t('site.questionOf', { current: index + 1, total: questions.length })}
+              className={`h-10 w-10 rounded-lg border text-sm font-semibold ${
+                index === current
+                  ? 'border-brand bg-brand text-white'
+                  : isAnswered(answers[item.id])
+                    ? 'border-ok-line bg-ok-soft text-ok'
+                    : 'border-line-strong text-ink-2 hover:bg-raised'
+              }`}
+            >
+              {index + 1}
+            </button>
+          ))}
+        </nav>
 
-            {/* Finish & Submit Button */}
-            {!completedAttempt && (
-              <button
-                onClick={() => setShowSubmitConfirm(true)}
-                className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg shadow transition flex items-center gap-1.5"
-              >
-                <Send className="h-3.5 w-3.5" />
-                <span>Finish & Submit</span>
-              </button>
-            )}
-          </div>
-        </header>
-
-        {/* Main Content Area */}
-        <main className="flex-1 max-w-5xl w-full mx-auto px-4 py-6 flex flex-col justify-between">
-          {loading ? (
-            <div className="py-24 flex justify-center">
-              <ETALoader size="lg" label="Preparing assessment room..." />
-            </div>
-          ) : error ? (
-            <div className="p-6 bg-rose-950/40 border border-rose-800 rounded-xl text-rose-300 text-sm flex items-start gap-3 my-auto">
-              <AlertCircle className="h-5 w-5 shrink-0 mt-0.5" />
-              <div>
-                <h4 className="font-bold text-base mb-1">Assessment Inaccessible</h4>
-                <p>{error}</p>
-                <Link
-                  href="/student/quizzes"
-                  className="mt-4 inline-block text-xs font-semibold text-blue-400 hover:underline"
-                >
-                  Return to Assessments List
-                </Link>
-              </div>
-            </div>
-          ) : completedAttempt ? (
-            /* Post-Submission Result Screen */
-            <div className="max-w-xl mx-auto w-full my-auto text-center p-8 bg-slate-950 rounded-2xl border border-slate-800 shadow-2xl">
-              <div className="w-16 h-16 rounded-full bg-emerald-950/80 text-emerald-400 flex items-center justify-center mx-auto mb-4 border border-emerald-800">
-                <CheckCircle2 className="h-8 w-8" />
-              </div>
-
-              <h2 className="text-2xl font-bold text-slate-100">
-                Assessment Submitted!
-              </h2>
-              <p className="text-sm text-slate-400 mt-2">
-                Your responses have been recorded on the server with canonical submission timestamp.
+        {question && (
+          <section key={question.id} className="space-y-5">
+            <div>
+              <p className="flex justify-between gap-4 text-sm text-ink-2">
+                <span>{t('site.questionOf', { current: current + 1, total: questions.length })}</span>
+                <span>{t('site.maxMarks', { count: question.marks })}</span>
               </p>
-
-              {/* Score Display (if immediate release or graded) */}
-              {completedAttempt.status === 'GRADED' && completedAttempt.percentage !== undefined && (
-                <div className="mt-6 p-5 bg-slate-900 rounded-xl border border-slate-800">
-                  <div className="text-xs text-slate-400 uppercase tracking-wider font-semibold">
-                    Score Achieved
-                  </div>
-                  <div className="text-4xl font-black text-blue-400 mt-2">
-                    {completedAttempt.obtainedMarks} / {completedAttempt.totalMarks}
-                  </div>
-                  <div className="mt-2 text-sm">
-                    <span
-                      className={`font-bold ${
-                        completedAttempt.isPassed ? 'text-emerald-400' : 'text-rose-400'
-                      }`}
-                    >
-                      {completedAttempt.percentage}% • {completedAttempt.isPassed ? 'Passed' : 'Failed'}
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {completedAttempt.status === 'UNDER_REVIEW' && (
-                <div className="mt-6 p-4 bg-amber-950/40 border border-amber-900 text-amber-300 text-xs rounded-xl">
-                  Contains subjective questions currently pending teacher manual evaluation.
-                </div>
-              )}
-
-              <div className="mt-8">
-                <Link
-                  href="/student/quizzes"
-                  className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg transition"
-                >
-                  Return to Dashboard
-                </Link>
-              </div>
+              <h2 dir="auto" className="mt-2 whitespace-pre-line text-xl font-semibold leading-relaxed">{question.prompt}</h2>
             </div>
-          ) : currentQuestion ? (
-            /* Active Question Taking Canvas */
-            <div className="flex-1 flex flex-col justify-between">
-              <div>
-                {/* Question Navigation Palette */}
-                <div className="flex flex-wrap items-center gap-1.5 pb-4 border-b border-slate-800">
-                  {questions.map((q, idx) => {
-                    const isAnswered =
-                      answers[q.id]?.selectedOptionId !== undefined ||
-                      answers[q.id]?.booleanAnswer !== undefined ||
-                      !!answers[q.id]?.textAnswer?.trim();
-                    const isActive = idx === activeQuestionIndex;
+            <QuestionInput question={question} answer={answers[question.id] ?? {}} onChange={(answer) => change(question, answer)} />
+          </section>
+        )}
 
-                    return (
-                      <button
-                        key={q.id}
-                        onClick={() => setActiveQuestionIndex(idx)}
-                        className={`w-8 h-8 rounded-lg text-xs font-bold transition flex items-center justify-center border ${
-                          isActive
-                            ? 'bg-blue-600 border-blue-500 text-white ring-2 ring-blue-400/40'
-                            : isAnswered
-                            ? 'bg-slate-800 border-emerald-500/60 text-emerald-300'
-                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:bg-slate-800'
-                        }`}
-                      >
-                        {idx + 1}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Question Card */}
-                <div className="mt-6 bg-slate-950 p-6 sm:p-8 rounded-2xl border border-slate-800 shadow-xl">
-                  <div className="flex items-center justify-between text-xs text-slate-400 mb-3">
-                    <span className="font-semibold uppercase tracking-wider text-blue-400">
-                      Question {activeQuestionIndex + 1} of {questions.length}
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700">
-                      {currentQuestion.marks} {currentQuestion.marks === 1 ? 'Mark' : 'Marks'}
-                    </span>
-                  </div>
-
-                  <h3 className="text-lg sm:text-xl font-medium text-slate-100 leading-relaxed">
-                    {currentQuestion.prompt}
-                  </h3>
-
-                  {/* Input Rendering: MCQ */}
-                  {currentQuestion.type === 'MCQ' && currentQuestion.options && (
-                    <div className="mt-6 space-y-2.5">
-                      {currentQuestion.options.map((opt) => {
-                        const isSelected = answers[currentQuestion.id]?.selectedOptionId === opt.id;
-                        return (
-                          <label
-                            key={opt.id}
-                            onClick={() => handleSelectOption(currentQuestion.id, opt.id)}
-                            className={`flex items-center gap-3.5 p-4 rounded-xl border text-sm font-medium cursor-pointer transition ${
-                              isSelected
-                                ? 'bg-blue-950/60 border-blue-500 text-blue-100 ring-1 ring-blue-500'
-                                : 'bg-slate-900 border-slate-800 text-slate-300 hover:bg-slate-800/80 hover:border-slate-700'
-                            }`}
-                          >
-                            <input
-                              type="radio"
-                              name={`question-${currentQuestion.id}`}
-                              checked={isSelected}
-                              onChange={() => {}}
-                              className="w-4 h-4 text-blue-600 focus:ring-blue-500 bg-slate-950 border-slate-700"
-                            />
-                            <span>{opt.text}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {/* Input Rendering: True / False */}
-                  {currentQuestion.type === 'TRUE_FALSE' && (
-                    <div className="mt-6 grid grid-cols-2 gap-4">
-                      {[true, false].map((val) => {
-                        const isSelected = answers[currentQuestion.id]?.booleanAnswer === val;
-                        return (
-                          <button
-                            key={val ? 'true' : 'false'}
-                            type="button"
-                            onClick={() => handleSelectBoolean(currentQuestion.id, val)}
-                            className={`py-4 px-6 rounded-xl border text-base font-bold transition ${
-                              isSelected
-                                ? 'bg-blue-950/60 border-blue-500 text-blue-100 ring-1 ring-blue-500'
-                                : 'bg-slate-900 border-slate-800 text-slate-300 hover:bg-slate-800'
-                            }`}
-                          >
-                            {val ? 'True' : 'False'}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {/* Input Rendering: Short Answer / Essay */}
-                  {(currentQuestion.type === 'SHORT_ANSWER' || currentQuestion.type === 'ESSAY') && (
-                    <div className="mt-6">
-                      <textarea
-                        rows={5}
-                        placeholder="Type your response here..."
-                        value={answers[currentQuestion.id]?.textAnswer || ''}
-                        onChange={(e) => handleTextChange(currentQuestion.id, e.target.value)}
-                        onBlur={() => handleTextBlur(currentQuestion.id)}
-                        className="w-full p-4 rounded-xl border border-slate-800 bg-slate-900 text-sm text-slate-100 focus:ring-2 focus:ring-blue-500 outline-none"
-                      />
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Navigation Footer */}
-              <div className="mt-8 pt-4 border-t border-slate-800 flex items-center justify-between">
-                <button
-                  type="button"
-                  disabled={activeQuestionIndex === 0}
-                  onClick={() => setActiveQuestionIndex((prev) => prev - 1)}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-800 bg-slate-950 text-xs font-semibold text-slate-300 disabled:opacity-30 disabled:cursor-not-allowed hover:bg-slate-800 transition"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                  <span>Previous</span>
-                </button>
-
-                <div className="text-xs text-slate-500 font-medium">
-                  {Object.keys(answers).length} of {questions.length} Answered
-                </div>
-
-                {activeQuestionIndex < questions.length - 1 ? (
-                  <button
-                    type="button"
-                    onClick={() => setActiveQuestionIndex((prev) => prev + 1)}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs font-semibold text-white transition"
-                  >
-                    <span>Next</span>
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setShowSubmitConfirm(true)}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-xs font-semibold text-white transition shadow-sm"
-                  >
-                    <span>Finish Exam</span>
-                    <Send className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-            </div>
-          ) : null}
-
-          {/* Submission Confirmation Modal */}
-          {showSubmitConfirm && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-              <div className="bg-slate-950 rounded-2xl border border-slate-800 max-w-md w-full p-6 shadow-2xl text-center">
-                <div className="w-12 h-12 rounded-full bg-blue-950 text-blue-400 flex items-center justify-center mx-auto mb-3 border border-blue-800">
-                  <Send className="h-6 w-6" />
-                </div>
-                <h3 className="text-lg font-bold text-slate-100">
-                  Ready to Submit Assessment?
-                </h3>
-                <p className="text-xs text-slate-400 mt-2">
-                  Once submitted, your attempt will be finalized and evaluated. You will not be able to change your answers.
-                </p>
-
-                <div className="mt-4 p-3 bg-slate-900 rounded-xl border border-slate-800 text-xs text-slate-300">
-                  Answered: <span className="font-bold text-blue-400">{Object.keys(answers).length}</span> of{' '}
-                  <span className="font-bold">{questions.length}</span> questions
-                </div>
-
-                <div className="flex items-center justify-center gap-3 mt-6">
-                  <button
-                    type="button"
-                    disabled={submitting}
-                    onClick={() => setShowSubmitConfirm(false)}
-                    className="px-4 py-2 text-xs font-semibold border border-slate-700 rounded-lg hover:bg-slate-800 transition"
-                  >
-                    Keep Working
-                  </button>
-                  <button
-                    type="button"
-                    disabled={submitting}
-                    onClick={handleManualSubmit}
-                    className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg shadow transition"
-                  >
-                    {submitting ? 'Submitting...' : 'Yes, Submit Now'}
-                  </button>
-                </div>
-              </div>
-            </div>
+        <div className="flex items-center justify-between gap-3 border-t border-line pt-5">
+          <button type="button" className={secondary} disabled={current === 0} onClick={() => setCurrent(current - 1)}>
+            {t('site.previous')}
+          </button>
+          <span className="text-center text-sm text-ink-2">{t('site.answeredCount', { count: answered, total: questions.length })}</span>
+          {current < questions.length - 1 ? (
+            <button type="button" className="btn-brand-primary rounded-lg px-5 py-2.5" onClick={() => setCurrent(current + 1)}>
+              {t('site.next')}
+            </button>
+          ) : (
+            <button type="button" className="btn-brand-primary rounded-lg px-5 py-2.5" onClick={() => setConfirming(true)}>
+              {t('site.finish')}
+            </button>
           )}
-        </main>
-      </div>
+        </div>
+      </main>
+
+      {confirming && (
+        <Dialog title={t('site.finishTitle')} onClose={() => setConfirming(false)}>
+          <p>{t('site.answeredCount', { count: answered, total: questions.length })}</p>
+          <p className="mt-1 text-sm text-ink-2">{t('site.finishText')}</p>
+          <div className="mt-5 flex justify-end gap-2">
+            <button type="button" className={secondary} disabled={submitting} onClick={() => setConfirming(false)}>{t('site.keepWorking')}</button>
+            <button type="button" className="btn-brand-primary rounded-lg px-5 py-2.5 disabled:opacity-50" disabled={submitting} onClick={() => submit(false)}>
+              {t('site.finish')}
+            </button>
+          </div>
+        </Dialog>
+      )}
+    </div>
+  );
+}
+
+function Quiz({ id }: { id: string }) {
+  const { t } = useI18n();
+  const [quiz, setQuiz] = useState<IAssessment | null>(null);
+  const [view, setView] = useState<ISafeAssessmentAttemptView | null>(null);
+  const [result, setResult] = useState<{ attempt: IAssessmentAttempt | null } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    apiClient
+      .get<IAssessment>(`/assessments/${id}`)
+      .then((data) => active && setQuiz(data))
+      .catch((err: Error) => active && setError(err.message));
+    return () => {
+      active = false;
+    };
+  }, [id]);
+
+  const done = useCallback((attempt: IAssessmentAttempt | null) => {
+    setResult({ attempt });
+    setView(null);
+  }, []);
+
+  const back = (style: string) => <Link href="/student/quizzes" className={style}>{t('site.quizzes')}</Link>;
+
+  if (error) return <MessageScreen title={t('site.quizMissing')} text={error}>{back(primaryAction)}</MessageScreen>;
+  if (view) return <Taking view={view} onDone={done} />;
+  if (result) {
+    const { attempt } = result;
+    return (
+      <MessageScreen
+        title={t('site.quizDone')}
+        text={
+          typeof attempt?.percentage === 'number' ? (
+            <>
+              <span className="block text-2xl font-bold tabular-nums text-ink">{attempt.obtainedMarks} / {attempt.totalMarks}</span>
+              <span className={attempt.isPassed ? 'text-ok' : 'text-bad'}>{attempt.isPassed ? t('site.passed') : t('site.notPassed')}</span>
+            </>
+          ) : attempt?.status === 'UNDER_REVIEW' ? t('site.resultReview') : t('site.resultLater')
+        }
+      >
+        {back(primaryAction)}
+      </MessageScreen>
+    );
+  }
+  if (!quiz) return <div className="flex min-h-screen items-center justify-center bg-canvas"><ETALoader size="md" label={t('common.loading')} /></div>;
+
+  const start = async () => {
+    setStarting(true);
+    try {
+      setView(await apiClient.post<ISafeAssessmentAttemptView>(`/assessments/${id}/attempts/start`));
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  return (
+    <MessageScreen
+      title={quiz.title}
+      text={
+        <div className="space-y-3">
+          <p>{t('site.questionCount', { count: quiz.questions.length })}, {t('site.maxMarks', { count: quiz.totalMarks })}</p>
+          {quiz.instructions && <p dir="auto" className="whitespace-pre-line">{quiz.instructions}</p>}
+          <p>{t('site.startRules', { minutes: quiz.durationMinutes })}</p>
+          {quiz.negativeMarking && Boolean(quiz.negativeMarksPerQuestion) && (
+            <p>{t('site.penaltyRule', { count: quiz.negativeMarksPerQuestion ?? 0 })}</p>
+          )}
+        </div>
+      }
+    >
+      <button type="button" className={primaryAction} disabled={starting} onClick={start}>{t('site.startQuiz')}</button>
+      {back(secondaryAction)}
+    </MessageScreen>
+  );
+}
+
+export default function TakeQuizPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params);
+  return (
+    <ProtectedRoute allowedRoles={[UserRole.STUDENT]}>
+      <Quiz id={id} />
     </ProtectedRoute>
   );
 }
