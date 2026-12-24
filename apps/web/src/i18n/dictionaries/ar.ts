@@ -89,6 +89,9 @@ export const ar: TranslationDictionary = {
   pwa: {
     installPrompt: 'أضف ETA إلى الشاشة الرئيسية لفتحه أسرع.',
     installButton: 'إضافة',
+    installPromptDesktop: 'ثبّت ETA على هذا الحاسوب لفتحه أسرع.',
+    installButtonDesktop: 'تثبيت',
+    installPromptIos: 'لإضافة ETA إلى الشاشة الرئيسية، اضغط «مشاركة» ثم «إضافة إلى الشاشة الرئيسية».',
     dismiss: 'ليس الآن',
     updateAvailable: 'يتوفر إصدار جديد.',
     refreshToUpdate: 'أعد التحميل',

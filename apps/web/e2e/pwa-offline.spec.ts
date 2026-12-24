@@ -4,6 +4,8 @@ test('the web app manifest can be installed', async ({ request }) => {
   const manifest = await (await request.get('/site.webmanifest')).json();
   expect(manifest).toMatchObject({ short_name: 'ETA', display: 'standalone' });
   expect(manifest.icons.length).toBeGreaterThan(0);
+  const purposes = manifest.icons.map((icon: { purpose: string }) => icon.purpose);
+  expect(purposes).toEqual(expect.arrayContaining(['any', 'maskable']));
 });
 
 test('the service worker shows the offline page and stores no API answers', async ({ page, context }) => {

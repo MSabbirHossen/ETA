@@ -6,7 +6,7 @@
  * agrees to reload, so nobody loses a half-written answer.
  */
 
-const SW_VERSION = '2.0.0';
+const SW_VERSION = '2.1.0';
 const STATIC_CACHE = `eta-static-v${SW_VERSION}`;
 const OFFLINE_CACHE = `eta-offline-v${SW_VERSION}`;
 
