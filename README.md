@@ -65,16 +65,16 @@ The website runs on Vercel. Pushing to `main` runs
 [`deploy-vercel.yml`](./.github/workflows/deploy-vercel.yml), which checks and deploys it. Set the
 values of `apps/web/.env.example` in the Vercel project.
 
-The API is a normal Node.js server and needs its own host. Build the image from the repository
-root and give it the values of `apps/api/.env.example`:
+The API runs on Vercel as a second project with `apps/api` as its root directory. Vercel starts it
+from [`index.js`](./apps/api/index.js), which loads the bundled build. Give it the values of
+`apps/api/.env.example`, with `AI_PROVIDER` set to `openai` or `disabled`.
 
-```bash
-docker build -f apps/api/Dockerfile -t eta-api .
-```
-
-- Run one copy of the API. It publishes scheduled announcements, closes quizzes and marks late
-  invoices every minute. If the host puts it to sleep, set `ENABLE_SCHEDULER=false` and have a
-  scheduler send `POST /api/v1/cron/run` with `Authorization: Bearer <CRON_SECRET>`.
+- On Vercel nothing publishes scheduled announcements, closes quizzes or marks late invoices by
+  itself. Set `CRON_SECRET` and have a scheduler send `POST /api/v1/cron/run` every minute with
+  `Authorization: Bearer <CRON_SECRET>`.
+- The API is also a normal Node.js server that does those jobs itself. To host it elsewhere, run
+  one copy of the image built from the repository root:
+  `docker build -f apps/api/Dockerfile -t eta-api .`
 - Add the website's domain to `FRONTEND_URL` and to the authorized domains in Firebase.
 - Early versions filled the database with invented website content. To list it, and then remove
   it, run:
