@@ -7,9 +7,73 @@ Students, guardians, teachers and office staff each sign in to their own pages. 
 student and guardian pages are in English, Bangla and Arabic; teacher and office pages are in
 English.
 
+Live site: <https://eta-web-omega.vercel.app>
+
+## Contents
+
+- [Screenshots](#screenshots)
+  - [Home page](#home-page)
+  - [Inside the app](#inside-the-app)
+  - [On a phone, in three languages](#on-a-phone-in-three-languages)
+- [Layout](#layout)
+- [Run it locally](#run-it-locally)
+- [Check a change](#check-a-change)
+- [Deploy](#deploy)
+- [License](#license)
+
+## Screenshots
+
+### Home page
+
 | Light | Dark |
 | :---: | :---: |
-| ![ETA home page in the light theme](./docs/screenshots/home-light.png) | ![ETA home page in the dark theme](./docs/screenshots/home-dark.png) |
+| ![Home page, light theme](./docs/screenshots/home-light.png) | ![Home page, dark theme](./docs/screenshots/home-dark.png) |
+
+### Inside the app
+
+Names, classes and amounts in these pictures are sample data.
+
+**Student**
+
+| Light | Dark |
+| :---: | :---: |
+| ![Student page, light theme](./docs/screenshots/student-light.png) | ![Student page, dark theme](./docs/screenshots/student-dark.png) |
+
+**Guardian**
+
+| Light | Dark |
+| :---: | :---: |
+| ![Guardian page, light theme](./docs/screenshots/guardian-light.png) | ![Guardian page, dark theme](./docs/screenshots/guardian-dark.png) |
+
+**Teacher**
+
+| Light | Dark |
+| :---: | :---: |
+| ![Teacher page, light theme](./docs/screenshots/teacher-light.png) | ![Teacher page, dark theme](./docs/screenshots/teacher-dark.png) |
+
+**Office**
+
+| Light | Dark |
+| :---: | :---: |
+| ![Office page, light theme](./docs/screenshots/office-light.png) | ![Office page, dark theme](./docs/screenshots/office-dark.png) |
+
+**Fees and payments**
+
+| Light | Dark |
+| :---: | :---: |
+| ![Fees and payments page, light theme](./docs/screenshots/fees-light.png) | ![Fees and payments page, dark theme](./docs/screenshots/fees-dark.png) |
+
+**Calendar**
+
+| Light | Dark |
+| :---: | :---: |
+| ![Calendar page, light theme](./docs/screenshots/calendar-light.png) | ![Calendar page, dark theme](./docs/screenshots/calendar-dark.png) |
+
+### On a phone, in three languages
+
+| English | বাংলা | العربية |
+| :---: | :---: | :---: |
+| ![Home page on a phone in English](./docs/screenshots/phone-en.png) | ![Home page on a phone in Bangla](./docs/screenshots/phone-bn.png) | ![Home page on a phone in Arabic](./docs/screenshots/phone-ar.png) |
 
 ## Layout
 
