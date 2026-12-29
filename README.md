@@ -7,6 +7,10 @@ Students, guardians, teachers and office staff each sign in to their own pages. 
 student and guardian pages are in English, Bangla and Arabic; teacher and office pages are in
 English.
 
+| Light | Dark |
+| :---: | :---: |
+| ![ETA home page in the light theme](./docs/screenshots/home-light.png) | ![ETA home page in the dark theme](./docs/screenshots/home-dark.png) |
+
 ## Layout
 
 | Folder                | What it holds                                                          |
