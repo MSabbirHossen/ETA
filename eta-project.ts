@@ -126,7 +126,7 @@ export const etaProject = {
     'Implement LTI 1.3 (Learning Tools Interoperability) protocol for plug-and-play LMS integration with Canvas, Moodle, and Blackboard',
     'Expand guardian engagement with automated WhatsApp and SMS notification dispatchers for urgent attendance warnings',
   ],
-  githubUrl: 'https://github.com/MSabbirHossen/ETA',
+  githubUrl: 'https://github.com/sabb1rhossen/ETA',
   liveUrl: 'https://eta-web-omega.vercel.app/',
   screenshots: [
     '/screenshots/eta-dashboard.png',
