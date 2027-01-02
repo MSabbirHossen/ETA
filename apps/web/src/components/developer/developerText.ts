@@ -9,10 +9,11 @@ export interface DeveloperText {
   readMore: string;
   showLess: string;
   direct: string;
-  message: string;
-  messageNote: string;
+  reason: string;
+  reasons: string[];
+  send: string;
+  sendTelegram: string;
   placeholder: string;
-  sendVia: string;
   sendWhatsapp: string;
   sendEmail: string;
   subject: string;
@@ -35,10 +36,11 @@ export const TEXT: { en: DeveloperText; [lang: string]: DeveloperText } = {
     readMore: 'Read more',
     showLess: 'Show less',
     direct: 'Contact directly',
-    message: 'Send a message',
-    messageNote: 'It opens in the app you choose, ready to send.',
+    reason: 'Why are you writing?',
+    reasons: ['I have a question', 'I found a problem', 'I have an idea', 'Let’s work together'],
+    send: 'Send',
+    sendTelegram: 'Send on Telegram',
     placeholder: 'Write your message',
-    sendVia: 'Send with',
     sendWhatsapp: 'Send on WhatsApp',
     sendEmail: 'Send by email',
     subject: 'Message from ETA',
@@ -69,10 +71,11 @@ export const TEXT: { en: DeveloperText; [lang: string]: DeveloperText } = {
     readMore: 'আরও পড়ুন',
     showLess: 'সংক্ষেপ করুন',
     direct: 'সরাসরি যোগাযোগ',
-    message: 'বার্তা পাঠান',
-    messageNote: 'আপনার বেছে নেওয়া অ্যাপে বার্তাটি খুলবে, সেখান থেকে পাঠিয়ে দিন।',
+    reason: 'যোগাযোগের কারণ',
+    reasons: ['প্রশ্ন আছে', 'সমস্যা পেয়েছি', 'আইডিয়া আছে', 'একসাথে কাজ করি'],
+    send: 'পাঠান',
+    sendTelegram: 'টেলিগ্রামে পাঠান',
     placeholder: 'আপনার বার্তা লিখুন',
-    sendVia: 'যেভাবে পাঠাবেন',
     sendWhatsapp: 'হোয়াটসঅ্যাপে পাঠান',
     sendEmail: 'ইমেইলে পাঠান',
     subject: 'ETA থেকে বার্তা',
@@ -103,10 +106,11 @@ export const TEXT: { en: DeveloperText; [lang: string]: DeveloperText } = {
     readMore: 'اقرأ المزيد',
     showLess: 'عرض أقل',
     direct: 'تواصل مباشر',
-    message: 'أرسل رسالة',
-    messageNote: 'تُفتح رسالتك في التطبيق الذي تختاره، جاهزة للإرسال.',
+    reason: 'سبب التواصل',
+    reasons: ['لدي سؤال', 'وجدت مشكلة', 'لدي فكرة', 'لنعمل معًا'],
+    send: 'أرسل',
+    sendTelegram: 'أرسل عبر تيليغرام',
     placeholder: 'اكتب رسالتك',
-    sendVia: 'الإرسال عبر',
     sendWhatsapp: 'أرسل عبر واتساب',
     sendEmail: 'أرسل بالبريد الإلكتروني',
     subject: 'رسالة من ETA',

@@ -2,18 +2,12 @@
 
 import { useState } from 'react';
 import Image from 'next/image';
-import { CHATS, DEVELOPER_NAME, PROFILES, PROJECTS } from './developerData';
+import { DEVELOPER_NAME, PROFILES, PROJECTS, outside } from './developerData';
 import { BrandMark } from './BrandMark';
-import { DeveloperMessage } from './DeveloperMessage';
+import { DeveloperContact } from './DeveloperContact';
 import { ICONS, PHOTO } from './developerImages';
 import { TEXT } from './developerText';
 import './developer.css';
-
-// Mail links open the mail app; everything else opens in a new tab.
-const outside = (link: string) =>
-  link.startsWith('mailto:')
-    ? { href: link }
-    : { href: link, target: '_blank', rel: 'noopener noreferrer' };
 
 const ProjectIcon = ({ id, name }: { id: string; name: string }) =>
   ICONS[id] ? (
@@ -86,22 +80,7 @@ export function DeveloperInfo({ lang = 'en' }: { lang?: string }) {
         </button>
       </section>
 
-      <section className="dev-tile">
-        <h2>{text.direct}</h2>
-        <ul className="dev-rows">
-          {CHATS.map((chat) => (
-            <LinkRow
-              key={chat.id}
-              link={chat.link}
-              mark={<BrandMark {...chat} />}
-              title={text.links[chat.id]}
-              text={chat.handle}
-            />
-          ))}
-        </ul>
-      </section>
-
-      <DeveloperMessage text={text} />
+      <DeveloperContact text={text} />
 
       <section className="dev-tile">
         <h2>{text.projects}</h2>
