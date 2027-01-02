@@ -19,6 +19,7 @@ const HELP: NavLink[] = [
   { label: 'announcements', href: '/announcements' },
   { label: 'checkCertificate', href: '/certificate/verify' },
   { label: 'myApplications', href: '/admissions/my-applications' },
+  { label: 'developer', href: '/developer' },
 ];
 const SOCIAL_NAMES: Record<string, string> = {
   facebook: 'Facebook',
