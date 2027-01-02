@@ -20,6 +20,7 @@ export interface DeveloperText {
   sendEmail: string;
   subject: string;
   projects: string;
+  open: string;
   links: Record<DeveloperLinkId, string>;
 }
 
@@ -49,6 +50,7 @@ export const TEXT: { en: DeveloperText; [lang: string]: DeveloperText } = {
     sendEmail: 'Send by email',
     subject: 'Message from ETA',
     projects: 'Projects',
+    open: 'Open {app}',
     links: {
       whatsapp: 'WhatsApp',
       telegram: 'Telegram',
@@ -86,6 +88,7 @@ export const TEXT: { en: DeveloperText; [lang: string]: DeveloperText } = {
     sendEmail: 'ইমেইলে পাঠান',
     subject: 'ETA থেকে বার্তা',
     projects: 'আমার কাজ',
+    open: '{app} খুলুন',
     links: {
       whatsapp: 'হোয়াটসঅ্যাপ',
       telegram: 'টেলিগ্রাম',
@@ -123,6 +126,7 @@ export const TEXT: { en: DeveloperText; [lang: string]: DeveloperText } = {
     sendEmail: 'أرسل بالبريد الإلكتروني',
     subject: 'رسالة من ETA',
     projects: 'أعمالي',
+    open: 'افتح {app}',
     links: {
       whatsapp: 'واتساب',
       telegram: 'تيليغرام',

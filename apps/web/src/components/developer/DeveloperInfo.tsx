@@ -23,14 +23,16 @@ const LinkRow = ({
   mark,
   title,
   text,
+  tip,
 }: {
   link: string;
   mark: React.ReactNode;
   title: string;
   text: string;
+  tip: string;
 }) => (
   <li>
-    <a {...outside(link)} className="dev-row">
+    <a {...outside(link)} className="dev-row" data-tip={tip}>
       {mark}
       <span className="dev-row-text">
         <bdi className="dev-row-title">{title}</bdi>
@@ -91,6 +93,7 @@ export function DeveloperInfo({ lang = 'en' }: { lang?: string }) {
               link={project.site}
               mark={<ProjectIcon {...project} />}
               title={project.name}
+              tip={text.open.replace('{app}', project.name)}
               text={project.site.replace(/^https:\/\/|\/$/g, '')}
             />
           ))}
@@ -103,7 +106,7 @@ export function DeveloperInfo({ lang = 'en' }: { lang?: string }) {
             <a
               {...outside(profile.link)}
               aria-label={text.links[profile.id]}
-              title={text.links[profile.id]}
+              data-tip={text.links[profile.id]}
             >
               <BrandMark {...profile} />
             </a>
