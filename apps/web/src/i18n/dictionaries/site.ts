@@ -595,6 +595,7 @@ const rows = {
 
   // Footer
   study: ['Study', 'পড়াশোনা', 'الدراسة'],
+  developer: ['Developer', 'ডেভেলপার', 'المطوّر'],
   help: ['Help', 'সহায়তা', 'المساعدة'],
   contact: ['Contact', 'যোগাযোগ', 'اتصل بنا'],
   allRightsReserved: ['All rights reserved.', 'সর্বস্বত্ব সংরক্ষিত।', 'جميع الحقوق محفوظة.'],
