@@ -1,6 +1,7 @@
 import type { DeveloperLinkId } from './developerData';
 
 export interface DeveloperText {
+  name: string;
   role: string;
   location: string;
   overview: string;
@@ -23,6 +24,7 @@ export interface DeveloperText {
 
 export const TEXT: { en: DeveloperText; [lang: string]: DeveloperText } = {
   en: {
+    name: 'Md. Sabbir Hossen',
     role: 'Full-stack developer · Maker of ETA',
     location: 'Madinah, Saudi Arabia · Originally from Dinajpur, Bangladesh',
     overview: 'Overview',
@@ -58,6 +60,7 @@ export const TEXT: { en: DeveloperText; [lang: string]: DeveloperText } = {
     },
   },
   bn: {
+    name: 'মো. সাব্বির হোসেন',
     role: 'ওয়েব ডেভেলপার · ETA-এর নির্মাতা',
     location: 'মদিনা, সৌদি আরব · মূল নিবাস: দিনাজপুর, বাংলাদেশ',
     overview: 'সংক্ষিপ্ত পরিচিতি',
@@ -93,6 +96,7 @@ export const TEXT: { en: DeveloperText; [lang: string]: DeveloperText } = {
     },
   },
   ar: {
+    name: 'محمد صبير حسين',
     role: 'مطوّر ويب متكامل · صانع ETA',
     location: 'المدينة المنورة، المملكة العربية السعودية · الأصل من ديناجبور، بنغلاديش',
     overview: 'نبذة مختصرة',

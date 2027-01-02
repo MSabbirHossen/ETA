@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import Image from 'next/image';
-import { DEVELOPER_NAME, PROFILES, PROJECTS, outside } from './developerData';
+import { PROFILES, PROJECTS, outside } from './developerData';
 import { BrandMark } from './BrandMark';
 import { DeveloperContact } from './DeveloperContact';
 import { ICONS, PHOTO } from './developerImages';
@@ -51,11 +51,11 @@ export function DeveloperInfo({ lang = 'en' }: { lang?: string }) {
   const text = TEXT[lang] ?? TEXT.en;
 
   return (
-    <div className="dev-info">
+    <div className="dev-info" lang={lang}>
       <header className="dev-head">
         <Image src={PHOTO} alt="" width={96} height={96} unoptimized />
         <h1>
-          <bdi>{DEVELOPER_NAME}</bdi>
+          <bdi>{text.name}</bdi>
         </h1>
         <p>{text.role}</p>
         <p className="dev-place">{text.location}</p>
