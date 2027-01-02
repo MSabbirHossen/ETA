@@ -9,6 +9,13 @@ export interface DeveloperText {
   readMore: string;
   showLess: string;
   direct: string;
+  message: string;
+  messageNote: string;
+  placeholder: string;
+  sendVia: string;
+  sendWhatsapp: string;
+  sendEmail: string;
+  subject: string;
   projects: string;
   links: Record<DeveloperLinkId, string>;
 }
@@ -28,6 +35,13 @@ export const TEXT: { en: DeveloperText; [lang: string]: DeveloperText } = {
     readMore: 'Read more',
     showLess: 'Show less',
     direct: 'Contact directly',
+    message: 'Send a message',
+    messageNote: 'It opens in the app you choose, ready to send.',
+    placeholder: 'Write your message',
+    sendVia: 'Send with',
+    sendWhatsapp: 'Send on WhatsApp',
+    sendEmail: 'Send by email',
+    subject: 'Message from ETA',
     projects: 'Projects',
     links: {
       whatsapp: 'WhatsApp',
@@ -55,6 +69,13 @@ export const TEXT: { en: DeveloperText; [lang: string]: DeveloperText } = {
     readMore: 'আরও পড়ুন',
     showLess: 'সংক্ষেপ করুন',
     direct: 'সরাসরি যোগাযোগ',
+    message: 'বার্তা পাঠান',
+    messageNote: 'আপনার বেছে নেওয়া অ্যাপে বার্তাটি খুলবে, সেখান থেকে পাঠিয়ে দিন।',
+    placeholder: 'আপনার বার্তা লিখুন',
+    sendVia: 'যেভাবে পাঠাবেন',
+    sendWhatsapp: 'হোয়াটসঅ্যাপে পাঠান',
+    sendEmail: 'ইমেইলে পাঠান',
+    subject: 'ETA থেকে বার্তা',
     projects: 'আমার কাজ',
     links: {
       whatsapp: 'হোয়াটসঅ্যাপ',
@@ -82,6 +103,13 @@ export const TEXT: { en: DeveloperText; [lang: string]: DeveloperText } = {
     readMore: 'اقرأ المزيد',
     showLess: 'عرض أقل',
     direct: 'تواصل مباشر',
+    message: 'أرسل رسالة',
+    messageNote: 'تُفتح رسالتك في التطبيق الذي تختاره، جاهزة للإرسال.',
+    placeholder: 'اكتب رسالتك',
+    sendVia: 'الإرسال عبر',
+    sendWhatsapp: 'أرسل عبر واتساب',
+    sendEmail: 'أرسل بالبريد الإلكتروني',
+    subject: 'رسالة من ETA',
     projects: 'أعمالي',
     links: {
       whatsapp: 'واتساب',
